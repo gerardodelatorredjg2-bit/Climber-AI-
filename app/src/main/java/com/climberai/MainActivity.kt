@@ -78,6 +78,8 @@ class MainActivity : Activity() {
         addButton(page, "3 · DETECTAR JUEGO") {
             if (!isAccessibilityEnabled()) {
                 Toast.makeText(this, "Primero habilita el servicio de accesibilidad.", Toast.LENGTH_LONG).show()
+            } else if (!SessionState.isCaptureActive(this)) {
+                Toast.makeText(this, "Primero activa la visión en directo y acepta la captura de pantalla.", Toast.LENGTH_LONG).show()
             } else {
                 SessionState.prefs(this).edit()
                     .putBoolean(SessionState.AWAITING_TARGET, true)
@@ -87,7 +89,7 @@ class MainActivity : Activity() {
                     .putString(SessionState.TARGET_PACKAGE, null)
                     .putString(SessionState.STATUS, "Esperando que abras el juego…")
                     .apply()
-                Toast.makeText(this, "Ahora cambia directamente a Getting Over It. Confirma el juego desde la notificación antes de que pueda mover nada.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Ahora cambia directamente a Getting Over It. Confirma el paquete en la notificación antes de que pueda mover nada.", Toast.LENGTH_LONG).show()
                 ClimberCaptureService.refreshNotification(this)
                 refreshStatus()
             }
@@ -141,6 +143,7 @@ class MainActivity : Activity() {
         statusView.text = buildString {
             append("ESTADO: ").append(p.getString(SessionState.STATUS, "Listo")).append("\n")
             append("Accesibilidad: ").append(if (isAccessibilityEnabled()) "ACTIVA" else "desactivada").append("\n")
+            append("Visión en directo: ").append(if (SessionState.isCaptureActive(this@MainActivity)) "ACTIVA" else "apagada").append("\n")
             append("Juego pendiente: ").append(pending ?: "ninguno").append("\n")
             append("Juego confirmado: ").append(target ?: "ninguno").append("\n")
             append("Aprendizaje: ").append(if (SessionState.isLearning(this@MainActivity)) "ACTIVO" else "pausado").append("\n\n")
@@ -164,7 +167,7 @@ class MainActivity : Activity() {
         if (requestCode == captureRequestCode && resultCode == RESULT_OK && data != null) {
             ClimberCaptureService.startCapture(this, resultCode, data)
             Toast.makeText(this, "Visión activada. Ahora detecta el juego.", Toast.LENGTH_LONG).show()
-            SessionState.prefs(this).edit().putString(SessionState.STATUS, "Visión en directo activa").apply()
+            SessionState.prefs(this).edit().putString(SessionState.STATUS, "Iniciando visión en directo").apply()
         }
         refreshStatus()
     }
