@@ -28,10 +28,9 @@ import com.climberai.MainActivity
 import com.climberai.SessionState
 import com.climberai.control.AgentActionReceiver
 import com.climberai.control.ClimberAccessibilityService
-import com.climberai.learning.TinyAgent
-import com.climberai.vision.FrameEncoder
 import com.climberai.vision.SceneAnalyzer
-
+import com.climberai.control.ClimbObservation
+import com.climberai.control.ClimbingPlanner
 class ClimberCaptureService : Service() {
     companion object {
         private const val CHANNEL_ID = "climber_session"
@@ -93,6 +92,7 @@ class ClimberCaptureService : Service() {
     private var displayManager: DisplayManager? = null
     private var displayListenerRegistered = false
     private var stopping = false
+    private val climbingPlanner = ClimbingPlanner()
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = Unit
@@ -161,8 +161,8 @@ class ClimberCaptureService : Service() {
             }
         }, Handler(mainLooper))
 
-        FrameEncoder.reset()
         SceneAnalyzer.reset()
+        climbingPlanner.reset()
         lastDecisionAt = 0L
 
         val displayMetrics = currentDisplayMetrics()
@@ -237,8 +237,8 @@ class ClimberCaptureService : Service() {
             captureHeight = size.height
             previous?.setOnImageAvailableListener(null, null)
             previous?.close()
-            FrameEncoder.reset()
             SceneAnalyzer.reset()
+            climbingPlanner.reset()
             lastDecisionAt = 0L
             SessionState.prefs(this).edit()
                 .putString(SessionState.CAPTURE_SIZE, "${captureWidth}×${captureHeight} (${CaptureGeometry.orientationLabel(captureWidth, captureHeight)})")
@@ -310,56 +310,97 @@ class ClimberCaptureService : Service() {
         prefs.edit()
             .putBoolean(SessionState.START_PENDING, false)
             .putBoolean(SessionState.LEARNING, true)
-            .putString(SessionState.STATUS, "Getting Over It en primer plano: aprendizaje activo.")
-            .putString(SessionState.LAST_GESTURE_RESULT, "inicio seguro completado; esperando el primer gesto")
+            .putString(SessionState.STATUS, "Control de escalada activo · buscando apoyo cercano.")
+            .putString(SessionState.LAST_GESTURE_RESULT, "inicio seguro completado; buscando primer apoyo")
             .apply()
+        climbingPlanner.reset()
+        SceneAnalyzer.reset()
         updateNotification()
     }
 
     private fun processFrame(image: android.media.Image) {
         if (!SessionState.isLocked(this) ||
             !SessionState.isLearning(this) ||
-            !ClimberAccessibilityService.isGameForeground() ||
-            ClimberAccessibilityService.isGestureInFlight()
+            !ClimberAccessibilityService.isGameForeground()
         ) return
 
         val now = SystemClock.elapsedRealtime()
         if (now - lastDecisionAt < 850L) return
         lastDecisionAt = now
 
-        val analysis = try { SceneAnalyzer.analyze(image, now) } catch (_: Exception) { null }
-        if (analysis != null) {
-            val prefs = SessionState.prefs(this)
-            val player = if (analysis.playerDetected) {
-                "detectado · " + (analysis.playerConfidence * 100).toInt() + "% · x=" + (analysis.playerX * 100).toInt() + " y=" + (analysis.playerY * 100).toInt()
-            } else "buscando"
-            val hammer = if (analysis.hammerDetected) {
-                "estimado · " + (analysis.hammerConfidence * 100).toInt() + "% · " + analysis.hammerAngle.toInt() + "° · x=" + (analysis.hammerX * 100).toInt() + " y=" + (analysis.hammerY * 100).toInt()
-            } else "sin confirmar"
-            val support = if (analysis.platformDetected) {
-                "plataforma estimada · y=" + (analysis.platformY * 100).toInt() + "%"
-            } else if (analysis.cliffRisk) "posible borde / precipicio" else "sin apoyo confirmado"
-            prefs.edit()
-                .putString(SessionState.SCENE_STATUS, analysis.description)
-                .putString(SessionState.SCENE_PLAYER, player)
-                .putString(SessionState.SCENE_HAMMER, hammer)
-                .putString(SessionState.SCENE_SUPPORT, support)
-                .putString(SessionState.SCENE_ORIENTATION, analysis.orientation)
-                .putFloat(SessionState.SCENE_REWARD, analysis.reward)
-                .putInt(SessionState.FRAME_COUNT, prefs.getInt(SessionState.FRAME_COUNT, 0) + 1)
+        val analysis = try { SceneAnalyzer.analyze(image, now) } catch (error: Exception) {
+            SessionState.prefs(this).edit()
+                .putString(SessionState.SCENE_STATUS, "Error al analizar la escena: ${error.message}")
                 .apply()
-            if (analysis.reward != 0f) TinyAgent.reward(this, analysis.reward)
+            return
         }
 
-        val features = try { FrameEncoder.encode(image) } catch (_: Exception) { return }
-        val action = TinyAgent.initialize(this).chooseAction(features)
-        // The heuristic hammer-tip detector is not reliable enough to place touches yet.
-        // On the known opening scene, 50%,68% is near the visible hammer head.
-        val dispatched = ClimberAccessibilityService.performLearnedAction(action)
-        if (!dispatched) {
-            TinyAgent.discardPendingDecision(this)
-            SessionState.prefs(this).edit()
-                .putString(SessionState.LAST_GESTURE_RESULT, "gesto no enviado; esta decisión no se guardó como experiencia")
+        val prefs = SessionState.prefs(this)
+        val player = if (analysis.playerDetected) {
+            (if (analysis.potDetected) "caldero detectado" else "personaje estimado") +
+                " · ${(analysis.playerConfidence * 100).toInt()}% · x=${(analysis.playerX * 100).toInt()} y=${(analysis.playerY * 100).toInt()}"
+        } else "sin detección fiable"
+        val hammer = if (analysis.hammerDetected) {
+            "punta estimada · ${(analysis.hammerConfidence * 100).toInt()}% · ${analysis.hammerAngle.toInt()}° · x=${(analysis.hammerX * 100).toInt()} y=${(analysis.hammerY * 100).toInt()}"
+        } else "punta no confirmada"
+        val nearestSupport = analysis.supports.minByOrNull {
+            kotlin.math.hypot((it.x - analysis.playerX) * 1.45f, it.y - analysis.playerY)
+        }
+        val support = if (nearestSupport != null) {
+            "${analysis.supports.size} bordes alcanzables · más cercano: ${nearestSupport.kind} x=${(nearestSupport.x * 100).toInt()} y=${(nearestSupport.y * 100).toInt()}"
+        } else "ningún suelo/roca/rama fiable al alcance"
+        val plannerStats = climbingPlanner.stats()
+
+        prefs.edit()
+            .putString(SessionState.SCENE_STATUS, analysis.description)
+            .putString(SessionState.SCENE_PLAYER, player)
+            .putString(SessionState.SCENE_HAMMER, hammer)
+            .putString(SessionState.SCENE_SUPPORT, support)
+            .putString(SessionState.SCENE_ORIENTATION, analysis.orientation)
+            .putFloat(SessionState.SCENE_REWARD, analysis.reward)
+            .putFloat(SessionState.SCENE_HEIGHT, analysis.relativeHeight)
+            .putString(SessionState.SCENE_POT, if (analysis.potDetected) "sí" else "estimado")
+            .putString(SessionState.CLIMB_PHASE, climbingPlanner.phase())
+            .putString(SessionState.CLIMB_STATUS, climbingPlanner.status())
+            .putInt(SessionState.CLIMB_ATTEMPTS, plannerStats.first)
+            .putInt(SessionState.CLIMB_SUCCESSES, plannerStats.second)
+            .putInt(SessionState.CLIMB_FAILURES, plannerStats.third)
+            .putInt(SessionState.FRAME_COUNT, prefs.getInt(SessionState.FRAME_COUNT, 0) + 1)
+            .apply()
+
+        if (ClimberAccessibilityService.isGestureInFlight()) return
+
+        val observation = ClimbObservation(
+            playerDetected = analysis.playerDetected,
+            playerX = analysis.playerX,
+            playerY = analysis.playerY,
+            playerConfidence = analysis.playerConfidence,
+            hammerDetected = analysis.hammerDetected,
+            hammerX = analysis.hammerX,
+            hammerY = analysis.hammerY,
+            supports = analysis.supports,
+            relativeHeight = analysis.relativeHeight,
+            verticalDelta = analysis.verticalDelta,
+            fallDetected = analysis.fallDetected
+        )
+        val plan = climbingPlanner.next(observation, now)
+        prefs.edit()
+            .putString(SessionState.CLIMB_PHASE, climbingPlanner.phase())
+            .putString(SessionState.CLIMB_STATUS, climbingPlanner.status())
+            .apply()
+
+        if (plan != null) {
+            val accepted = ClimberAccessibilityService.performPlannedTouch(plan)
+            if (!accepted) {
+                climbingPlanner.onGestureRejected("el servicio de accesibilidad no aceptó la orden")
+            }
+            val updated = climbingPlanner.stats()
+            prefs.edit()
+                .putString(SessionState.CLIMB_STATUS, climbingPlanner.status())
+                .putInt(SessionState.CLIMB_ATTEMPTS, updated.first)
+                .putInt(SessionState.CLIMB_SUCCESSES, updated.second)
+                .putInt(SessionState.CLIMB_FAILURES, updated.third)
+                .putString(SessionState.LAST_GESTURE_RESULT, if (accepted) "plan enviado · ${plan.phase}" else "plan no enviado · ${plan.phase}")
                 .apply()
         }
     }
