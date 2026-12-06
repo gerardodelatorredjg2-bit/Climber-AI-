@@ -33,6 +33,20 @@ class ClimbRewardPolicyTest {
         assertFalse(result.progress)
     }
 
+    @Test fun usefulLateralRepositionGetsSmallCreditWithoutCallingItAClimb() {
+        val result = ClimbRewardPolicy.evaluate(
+            fallDetected = false,
+            playerConfidence = 0.9f,
+            relativeHeightGain = 0f,
+            screenRise = 0f,
+            stagnationStreak = 2,
+            horizontalShift = 0.08f
+        )
+        assertEquals(0.35f, result.points, 0f)
+        assertTrue(result.reposition)
+        assertFalse(result.progress)
+    }
+
     @Test fun scoreAdvancesLevelsAtDefinedMilestones() {
         assertEquals(1, ClimbRewardPolicy.levelForScore(0f))
         assertEquals(2, ClimbRewardPolicy.levelForScore(8f))
