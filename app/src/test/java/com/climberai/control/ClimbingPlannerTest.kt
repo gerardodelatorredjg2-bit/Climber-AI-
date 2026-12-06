@@ -89,14 +89,15 @@ class ClimbingPlannerTest {
         assertTrue(pull.keepTouch)
     }
 
-    @Test fun failedAttemptChangesSidePreference() {
+    @Test fun failedAttemptNeverSwitchesIntoDisabledLeftHalf() {
         val planner = ClimbingPlanner()
         val right = TerrainSupport(0.62f, 0.70f, "rock", 0.8f)
         val left = TerrainSupport(0.38f, 0.70f, "rock", 0.8f)
         val scene = observation(listOf(right, left))
 
         val first = planner.next(scene, 0L)!!
-        assertEquals(right.x, first.toX, 0.0001f)
+        assertTrue(first.fromX >= TouchRegion.MIN_X)
+        assertTrue(first.toX >= TouchRegion.MIN_X)
 
         planner.next(scene, 800L)
         planner.next(scene, 1600L)
@@ -106,7 +107,26 @@ class ClimbingPlannerTest {
         assertEquals(1, planner.stats().failedAttempts)
 
         val second = planner.next(scene, 4000L)!!
-        assertEquals(left.x, second.toX, 0.0001f)
+        assertTrue(second.fromX >= TouchRegion.MIN_X)
+        assertTrue(second.toX >= TouchRegion.MIN_X)
+    }
+
+    @Test fun leftHalfOnlySupportIsIgnoredRatherThanTapped() {
+        val planner = ClimbingPlanner()
+        val leftOnly = TerrainSupport(0.38f, 0.70f, "rock", 0.95f)
+
+        assertNull(planner.next(observation(listOf(leftOnly)), 0L))
+        assertTrue(planner.status().contains("ningún borde"))
+    }
+
+    @Test fun plannerClampsHammerStartIntoRightHandTouchZone() {
+        val planner = ClimbingPlanner()
+        val support = TerrainSupport(0.72f, 0.70f, "rock", 0.9f)
+        val scene = observation(listOf(support)).copy(hammerX = 0.31f)
+
+        val plan = planner.next(scene, 0L)!!
+        assertTrue(plan.fromX >= TouchRegion.MIN_X)
+        assertTrue(plan.toX in TouchRegion.MIN_X..TouchRegion.MAX_X)
     }
 
     @Test fun transientHeightSpikeIsNotCountedAsProgress() {
