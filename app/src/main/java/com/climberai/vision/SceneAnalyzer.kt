@@ -53,6 +53,8 @@ object SceneAnalyzer {
     private var previousX: Float? = null
     private var previousY: Float? = null
     private var previousRelativeHeight: Float? = null
+    private var previousHammerX: Float? = null
+    private var previousHammerY: Float? = null
     private var lastRewardAt = 0L
     private var lastFallAt = 0L
     private var lastPlayerSeenAt = 0L
@@ -63,6 +65,8 @@ object SceneAnalyzer {
         previousX = null
         previousY = null
         previousRelativeHeight = null
+        previousHammerX = null
+        previousHammerY = null
         lastRewardAt = 0L
         lastFallAt = 0L
         lastPlayerSeenAt = 0L
@@ -188,7 +192,13 @@ object SceneAnalyzer {
                     if (distance !in 0.055f..0.38f) null
                     else {
                         val sizePenalty = abs(component.area - 10) / 45f
-                        component to (distance + sizePenalty)
+                        val lastX = previousHammerX
+                        val lastY = previousHammerY
+                        val trackingPenalty = if (lastX != null && lastY != null) {
+                            val drift = hypot((x - lastX) * 1.45f, y - lastY)
+                            if (drift > 0.22f) 0.20f + drift else drift * 0.45f
+                        } else 0f
+                        component to (distance + sizePenalty + trackingPenalty)
                     }
                 }
                 .minByOrNull { it.second }?.first
@@ -200,6 +210,10 @@ object SceneAnalyzer {
         var hammerConfidence = if (yellowTip != null) {
             (0.48f + yellowTip.area / 55f).coerceIn(0.42f, 0.88f)
         } else 0f
+        if (yellowTip != null) {
+            previousHammerX = hammerX
+            previousHammerY = hammerY
+        }
         if (!hammerDetected && playerDetected) {
             val radial = findDarkHandle(gray, red, green, blue, gridW, gridH, pivotX, pivotY)
             if (radial != null) {
@@ -207,6 +221,8 @@ object SceneAnalyzer {
                 hammerX = radial.first
                 hammerY = radial.second
                 hammerConfidence = 0.32f
+                previousHammerX = hammerX
+                previousHammerY = hammerY
             }
         }
 
@@ -364,7 +380,8 @@ object SceneAnalyzer {
             val l = gray[i]
             val warmRock = r > 0.25f && r > g * 1.035f && g > b * 1.035f && l > 0.24f
             val grayRock = l > 0.28f && abs(r - g) < 0.13f && abs(g - b) < 0.16f
-            val wood = r > g * 1.07f && g > b * 1.035f && r < 0.82f && l in 0.10f..0.72f
+            // Bark varies from brown to grey-brown, so do not require a strong red/green split.
+            val wood = r > g * 1.025f && g > b * 1.02f && r < 0.82f && l in 0.10f..0.72f
             woodMask[i] = wood && !blockedMask[i]
             solid[i] = !blockedMask[i] && (warmRock || grayRock || wood)
         }
