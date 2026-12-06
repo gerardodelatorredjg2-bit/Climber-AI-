@@ -15,6 +15,7 @@ object SessionState {
     const val CAPTURE_ACTIVE = "capture_active"
     const val CAPTURE_SIZE = "capture_size"
     const val ACTIVE_WINDOW_PACKAGE = "active_window_package"
+    const val LAST_FOREGROUND_APP = "last_foreground_app"
     const val LAST_ACCESSIBILITY_PACKAGE = "last_accessibility_package"
     const val ACCESSIBILITY_EVENT_COUNT = "accessibility_event_count"
     const val STATUS = "status"
