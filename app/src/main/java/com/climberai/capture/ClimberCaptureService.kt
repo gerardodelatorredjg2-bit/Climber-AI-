@@ -82,6 +82,9 @@ class ClimberCaptureService : Service() {
                 .putBoolean(SessionState.START_PENDING, false)
                 .putBoolean(SessionState.COUNTDOWN_DONE, false)
                 .putInt(SessionState.COUNTDOWN_REMAINING, 0)
+                .putBoolean(SessionState.VIDEO_PLAYBACK_READY, false)
+                .putBoolean(SessionState.VIDEO_PLAYBACK_PENDING, false)
+                .putBoolean(SessionState.VIDEO_PLAYBACK_ACTIVE, false)
                 .putBoolean(SessionState.LOCKED, false)
                 .putBoolean(SessionState.CAPTURE_ACTIVE, false)
                 .putString(SessionState.STATUS, reason)
@@ -507,6 +510,9 @@ class ClimberCaptureService : Service() {
             .setContentText(
                 when {
                     pending != null -> "Detectado $pending · confirma para desbloquear"
+                    locked && prefs.getBoolean(SessionState.VIDEO_PLAYBACK_ACTIVE, false) -> status
+                    locked && prefs.getBoolean(SessionState.VIDEO_PLAYBACK_PENDING, false) -> status
+                    locked && prefs.getBoolean(SessionState.VIDEO_PLAYBACK_READY, false) -> status
                     locked && prefs.getBoolean(SessionState.START_PENDING, false) -> status
                     locked && learning -> "Aprendiendo en $target"
                     locked -> "Juego bloqueado: $target · aprendizaje pausado"
@@ -521,8 +527,16 @@ class ClimberCaptureService : Service() {
         if (pending != null) {
             builder.addAction(action("Confirmar juego", AgentActionReceiver.ACTION_CONFIRM_TARGET, 2))
             builder.addAction(action("Cancelar", AgentActionReceiver.ACTION_CANCEL_TARGET, 3))
+        } else if (locked && prefs.getBoolean(SessionState.VIDEO_PLAYBACK_PENDING, false)) {
+            builder.addAction(action("Detener vídeo", AgentActionReceiver.ACTION_STOP_VIDEO_PLAYBACK, 9))
+        } else if (locked && prefs.getBoolean(SessionState.VIDEO_PLAYBACK_ACTIVE, false)) {
+            builder.addAction(action("Detener vídeo", AgentActionReceiver.ACTION_STOP_VIDEO_PLAYBACK, 9))
+        } else if (locked && prefs.getBoolean(SessionState.VIDEO_PLAYBACK_READY, false)) {
+            builder.addAction(action("Reproducir vídeo", AgentActionReceiver.ACTION_START_VIDEO_PLAYBACK, 10))
         } else if (locked && prefs.getBoolean(SessionState.START_PENDING, false)) {
             // Keep the startup countdown unskippable; only the stop action remains available.
+        } else if (locked && prefs.getString(SessionState.CONTROL_MODE, "ai") == SessionState.VIDEO_MODE) {
+            builder.addAction(action("Reproducir vídeo", AgentActionReceiver.ACTION_START_VIDEO_PLAYBACK, 10))
         } else if (locked) {
             builder.addAction(action("+1 progreso", AgentActionReceiver.ACTION_REWARD, 4))
             builder.addAction(action("-1 caída", AgentActionReceiver.ACTION_PENALTY, 5))
@@ -578,9 +592,15 @@ class ClimberCaptureService : Service() {
         stopping = true
         countdownRunnable?.let { mainHandler.removeCallbacks(it) }
         countdownRunnable = null
+        videoCountdownRunnable?.let { mainHandler.removeCallbacks(it) }
+        videoCountdownRunnable = null
+        ClimberAccessibilityService.stopVideoSequence()
         stopProjection()
         SessionState.prefs(this).edit()
             .putBoolean(SessionState.CAPTURE_ACTIVE, false)
+            .putBoolean(SessionState.VIDEO_PLAYBACK_PENDING, false)
+            .putBoolean(SessionState.VIDEO_PLAYBACK_ACTIVE, false)
+            .putBoolean(SessionState.VIDEO_PLAYBACK_READY, false)
             .apply()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -589,6 +609,9 @@ class ClimberCaptureService : Service() {
     override fun onDestroy() {
         countdownRunnable?.let { mainHandler.removeCallbacks(it) }
         countdownRunnable = null
+        videoCountdownRunnable?.let { mainHandler.removeCallbacks(it) }
+        videoCountdownRunnable = null
+        ClimberAccessibilityService.stopVideoSequence()
         stopProjection()
         super.onDestroy()
     }
