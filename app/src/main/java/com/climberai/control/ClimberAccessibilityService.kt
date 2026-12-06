@@ -203,6 +203,8 @@ class ClimberAccessibilityService : AccessibilityService() {
         val prefs = SessionState.prefs(this)
         if (!isTargetForeground() || !SessionState.isLearning(this)) {
             gestureInFlight = false
+            releasePointerAfterGesture = false
+            releaseAiPointer()
             prefs.edit()
                 .putBoolean(SessionState.CLIMB_GESTURE_FAILED, true)
                 .putString(SessionState.LAST_GESTURE_RESULT, "toque cancelado: Getting Over It no es la ventana activa")
@@ -237,7 +239,8 @@ class ClimberAccessibilityService : AccessibilityService() {
             }
         } catch (error: Exception) {
             gestureInFlight = false
-            aiStroke = null
+            releasePointerAfterGesture = false
+            releaseAiPointer()
             prefs.edit()
                 .putBoolean(SessionState.CLIMB_GESTURE_FAILED, true)
                 .putString(SessionState.LAST_GESTURE_RESULT, "no se pudo crear el toque: ${error.message}")
@@ -296,9 +299,8 @@ class ClimberAccessibilityService : AccessibilityService() {
                 .apply()
         } else {
             gestureInFlight = false
-            aiStroke = null
-            aiLastX = null
-            aiLastY = null
+            releasePointerAfterGesture = false
+            releaseAiPointer()
             prefs.edit()
                 .putBoolean(SessionState.CLIMB_GESTURE_FAILED, true)
                 .putString(SessionState.LAST_GESTURE_RESULT, "Android rechazó el toque · ${plan.phase}")
