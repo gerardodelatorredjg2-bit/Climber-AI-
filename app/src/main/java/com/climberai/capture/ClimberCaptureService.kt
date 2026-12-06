@@ -346,8 +346,9 @@ class ClimberCaptureService : Service() {
         val nearestSupport = analysis.supports.minByOrNull {
             kotlin.math.hypot((it.x - analysis.playerX) * 1.45f, it.y - analysis.playerY)
         }
+        val supportCounts = analysis.supports.groupingBy { it.kind }.eachCount()
         val support = if (nearestSupport != null) {
-            "${analysis.supports.size} bordes alcanzables · más cercano: ${nearestSupport.kind} x=${(nearestSupport.x * 100).toInt()} y=${(nearestSupport.y * 100).toInt()}"
+            "${analysis.supports.size} bordes alcanzables · árboles ${supportCounts["tree"] ?: 0}, ramas ${supportCounts["branch"] ?: 0}, madera ${supportCounts["wood"] ?: 0}, roca ${supportCounts["rock"] ?: 0} · más cercano: ${nearestSupport.kind} x=${(nearestSupport.x * 100).toInt()} y=${(nearestSupport.y * 100).toInt()}"
         } else "ningún suelo/roca/rama fiable al alcance"
         val plannerStats = climbingPlanner.stats()
 
