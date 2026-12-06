@@ -233,8 +233,8 @@ class ClimbingPlanner {
                 attemptedAnchors[anchorKey(candidate)] = now
                 pruneAttemptedAnchors(now)
 
-                val startX = if (observation.hammerDetected) observation.hammerX else
-                    (observation.playerX + 0.10f).coerceIn(0.05f, 0.95f)
+                val startX = TouchRegion.clampNormalizedX(if (observation.hammerDetected) observation.hammerX else
+                    (observation.playerX + 0.10f))
                 val startY = if (observation.hammerDetected) observation.hammerY else
                     (observation.playerY + 0.08f).coerceIn(0.05f, 0.90f)
 
@@ -305,7 +305,7 @@ class ClimbingPlanner {
                 val arcDistance = (0.045f + (level - 1) * 0.002f).coerceAtMost(0.055f)
                 val tangentX = (ry / radius) * arcDistance * torqueDirection / 1.45f
                 val tangentY = -(rx / radius) * arcDistance * torqueDirection
-                lastCursorX = (point.x + tangentX).coerceIn(0.05f, 0.95f)
+                lastCursorX = TouchRegion.clampNormalizedX(point.x + tangentX)
                 lastCursorY = (point.y + tangentY).coerceIn(0.16f, 0.92f)
                 lastStatus = "Torque tangencial ${if (torqueDirection < 0f) "A" else "B"} · tracción alrededor del caldero."
                 return PlannedTouch(
@@ -338,7 +338,7 @@ class ClimbingPlanner {
             Phase.RECOVERY_SWEEP -> {
                 val nextStep = recoveryStep + 1
                 val angle = recoveryAngle + (2.0 * PI * nextStep / 8.0)
-                val nextX = (recoveryCenterX + cos(angle).toFloat() * recoveryRadius / 1.45f).coerceIn(0.06f, 0.94f)
+                val nextX = TouchRegion.clampNormalizedX(recoveryCenterX + cos(angle).toFloat() * recoveryRadius / 1.45f)
                 val nextY = (recoveryCenterY + sin(angle).toFloat() * recoveryRadius).coerceIn(0.22f, 0.90f)
                 val finalStep = nextStep >= 8
                 recoveryStep = nextStep
@@ -453,19 +453,19 @@ class ClimbingPlanner {
     }
 
     private fun beginRecoverySweep(observation: ClimbObservation): PlannedTouch {
-        recoveryCenterX = observation.playerX
+        recoveryCenterX = TouchRegion.clampNormalizedX(observation.playerX)
         recoveryCenterY = observation.playerY
         val dx = (observation.hammerX - observation.playerX) * 1.45f
         val dy = observation.hammerY - observation.playerY
         recoveryRadius = hypot(dx, dy).coerceIn(0.13f, 0.25f)
         recoveryAngle = atan2(dy.toDouble(), dx.toDouble())
         recoveryStep = 0
-        recoveryLastX = observation.hammerX.coerceIn(0.06f, 0.94f)
+        recoveryLastX = TouchRegion.clampNormalizedX(observation.hammerX)
         recoveryLastY = observation.hammerY.coerceIn(0.22f, 0.90f)
         phase = Phase.RECOVERY_SWEEP
         lastStatus = "Estancamiento repetido · inicio un barrido circular controlado para buscar suelo y apoyos bajos."
         val angle = recoveryAngle + PI / 4.0
-        val targetX = (recoveryCenterX + cos(angle).toFloat() * recoveryRadius / 1.45f).coerceIn(0.06f, 0.94f)
+        val targetX = TouchRegion.clampNormalizedX(recoveryCenterX + cos(angle).toFloat() * recoveryRadius / 1.45f)
         val targetY = (recoveryCenterY + sin(angle).toFloat() * recoveryRadius).coerceIn(0.22f, 0.90f)
         recoveryStep = 1
         recoveryLastX = targetX
@@ -532,7 +532,7 @@ class ClimbingPlanner {
         val candidates = observation.supports
             .asSequence()
             .filter { it.confidence >= 0.34f }
-            .filter { it.x in 0.05f..0.95f && it.y in 0.18f..0.92f }
+            .filter { it.x in TouchRegion.MIN_X..TouchRegion.MAX_X && it.y in 0.18f..0.92f }
             .mapNotNull { point ->
                 val dx = (point.x - px) * 1.45f
                 val dy = point.y - py
@@ -577,5 +577,26 @@ class ClimbingPlanner {
         while (iterator.hasNext()) {
             if (now - iterator.next().value > 20_000L) iterator.remove()
         }
+    }
+}
+
+
+/**
+ * The game only accepts touch input on the right half of the display.
+ * Every planned or recovered X coordinate is clamped here as a shared safety boundary.
+ */
+object TouchRegion {
+    const val MIN_X = 0.50f
+    const val MAX_X = 0.95f
+    private const val SAFE_CENTER_X = 0.725f
+
+    fun clampNormalizedX(value: Float): Float {
+        val finiteValue = if (value.isFinite()) value else SAFE_CENTER_X
+        return finiteValue.coerceIn(MIN_X, MAX_X)
+    }
+
+    fun toScreenPixelX(value: Float, screenWidth: Int): Float {
+        require(screenWidth > 0) { "Screen width must be positive." }
+        return clampNormalizedX(value) * screenWidth.toFloat()
     }
 }
