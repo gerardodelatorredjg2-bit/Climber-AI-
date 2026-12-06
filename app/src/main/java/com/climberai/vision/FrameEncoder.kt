@@ -2,7 +2,6 @@ package com.climberai.vision
 
 import android.media.Image
 import java.nio.ByteBuffer
-import kotlin.math.abs
 
 /**
  * Lightweight spatial + temporal encoder.
@@ -33,8 +32,8 @@ object FrameEncoder {
         val pixelStride = plane.pixelStride
 
         fun luminance(x: Int, y: Int): Float {
-            val sx = (x * image.width / GRID_W).coerceIn(0, image.width - 1)
-            val sy = (y * image.height / GRID_H).coerceIn(0, image.height - 1)
+            val sx = (((x + 0.5f) * image.width) / GRID_W).toInt().coerceIn(0, image.width - 1)
+            val sy = (((y + 0.5f) * image.height) / GRID_H).toInt().coerceIn(0, image.height - 1)
             val offset = sy * rowStride + sx * pixelStride
             if (offset + 2 >= buffer.limit()) return 0.5f
             val r = buffer.get(offset).toInt() and 0xFF
@@ -50,8 +49,6 @@ object FrameEncoder {
 
         val output = FloatArray(FEATURE_COUNT)
         var out = 0
-
-        // Keep the original 12x8 input first so older model weights can be migrated.
         for (y in 0 until COARSE_H) {
             for (x in 0 until COARSE_W) {
                 val hx = ((x + 0.5f) * GRID_W / COARSE_W).toInt().coerceIn(0, GRID_W - 1)
@@ -60,17 +57,14 @@ object FrameEncoder {
             }
         }
 
-        val old = previous
-        // Higher-resolution spatial brightness.
         for (v in high) output[out++] = v * 2f - 1f
 
-        // Temporal change: helps distinguish a moving camera/character from a static scene.
+        val old = previous
         for (i in high.indices) {
             val delta = if (old == null) 0f else (high[i] - old[i]) * 2f
             output[out++] = delta.coerceIn(-1f, 1f)
         }
 
-        // Image gradients preserve edge direction and rough platform boundaries.
         for (y in 0 until GRID_H) {
             for (x in 0 until GRID_W) {
                 val left = high[y * GRID_W + (x - 1).coerceAtLeast(0)]
