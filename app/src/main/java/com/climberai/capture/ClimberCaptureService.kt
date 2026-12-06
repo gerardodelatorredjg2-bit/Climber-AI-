@@ -163,7 +163,7 @@ class ClimberCaptureService : Service() {
                 "detectado · " + (analysis.playerConfidence * 100).toInt() + "% · x=" + (analysis.playerX * 100).toInt() + " y=" + (analysis.playerY * 100).toInt()
             } else "buscando"
             val hammer = if (analysis.hammerDetected) {
-                "estimado · " + (analysis.hammerConfidence * 100).toInt() + "% · " + analysis.hammerAngle.toInt() + "°
+                "estimado · " + (analysis.hammerConfidence * 100).toInt() + "% · " + analysis.hammerAngle.toInt() + "°"
             } else "sin confirmar"
             val support = if (analysis.platformDetected) {
                 "plataforma estimada · y=" + (analysis.platformY * 100).toInt() + "%"
