@@ -109,6 +109,9 @@ class ClimberCaptureService : Service() {
             }
         }, Handler(mainLooper))
 
+        FrameEncoder.reset()
+        lastDecisionAt = 0L
+
         val density = resources.displayMetrics.densityDpi
         val fullWidth = resources.displayMetrics.widthPixels
         val fullHeight = resources.displayMetrics.heightPixels
