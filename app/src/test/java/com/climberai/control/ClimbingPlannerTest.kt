@@ -89,48 +89,25 @@ class ClimbingPlannerTest {
         assertTrue(pull.keepTouch)
     }
 
-    @Test fun failedAttemptNeverSwitchesIntoDisabledLeftHalf() {
+    @Test fun plannerCanTargetSupportOnLeftHalfOfFullScreen() {
         val planner = ClimbingPlanner()
-        val right = TerrainSupport(0.62f, 0.70f, "rock", 0.8f)
-        val left = TerrainSupport(0.38f, 0.70f, "rock", 0.8f)
-        val scene = observation(listOf(right, left))
-
-        val first = planner.next(scene, 0L)!!
-        assertTrue(first.fromX >= TouchRegion.MIN_X)
-        assertTrue(first.toX >= TouchRegion.MIN_X)
-
-        planner.next(scene, 800L)
-        planner.next(scene, 1600L)
-        planner.next(scene, 2400L)
-        planner.next(scene, 3000L)
-        planner.next(scene, 3800L)
-        assertEquals(1, planner.stats().failedAttempts)
-
-        // The left support is filtered out. If it retries, the coordinates
-        // must still remain inside the right-hand touch region.
-        val second = planner.next(scene, 4000L)
-        assertNotNull(second)
-        assertTrue(second!!.fromX >= TouchRegion.MIN_X)
-        assertTrue(second.toX >= TouchRegion.MIN_X)
-        assertTrue(second.toX <= TouchRegion.MAX_X)
-    }
-
-    @Test fun leftHalfOnlySupportIsIgnoredRatherThanTapped() {
-        val planner = ClimbingPlanner()
-        val leftOnly = TerrainSupport(0.38f, 0.70f, "rock", 0.95f)
-
-        assertNull(planner.next(observation(listOf(leftOnly)), 0L))
-        assertTrue(planner.status().contains("ningún borde"))
-    }
-
-    @Test fun plannerClampsHammerStartIntoRightHandTouchZone() {
-        val planner = ClimbingPlanner()
-        val support = TerrainSupport(0.72f, 0.70f, "rock", 0.9f)
-        val scene = observation(listOf(support)).copy(hammerX = 0.31f)
+        val support = TerrainSupport(0.34f, 0.70f, "rock", 0.9f)
+        val scene = observation(listOf(support)).copy(playerX = 0.50f, hammerX = 0.38f)
 
         val plan = planner.next(scene, 0L)!!
-        assertTrue(plan.fromX >= TouchRegion.MIN_X)
-        assertTrue(plan.toX in TouchRegion.MIN_X..TouchRegion.MAX_X)
+        assertEquals("COLOCAR MARTILLO", plan.phase)
+        assertEquals(0.34f, plan.toX, 0.0001f)
+        assertTrue(plan.fromX < 0.50f)
+    }
+
+    @Test fun plannerCanStartTouchFromRightOrLeftHalf() {
+        val planner = ClimbingPlanner()
+        val leftSupport = TerrainSupport(0.30f, 0.70f, "rock", 0.9f)
+        val scene = observation(listOf(leftSupport)).copy(playerX = 0.42f, hammerX = 0.28f)
+
+        val plan = planner.next(scene, 0L)!!
+        assertEquals(0.28f, plan.fromX, 0.0001f)
+        assertEquals(0.30f, plan.toX, 0.0001f)
     }
 
     @Test fun transientHeightSpikeIsNotCountedAsProgress() {
@@ -182,33 +159,48 @@ class ClimbingPlannerTest {
         assertEquals(1, planner.stats().failedAttempts)
     }
 
-    @Test fun repeatedStagnationTriggersEightSegmentCircularRecoverySweep() {
+    @Test fun sixSecondsWithoutProgressStartsHeldSpiralAndStopsOnDetectedGain() {
         val planner = ClimbingPlanner()
-        val right = TerrainSupport(0.55f, 0.70f, "rock", 0.9f)
-        val left = TerrainSupport(0.69f, 0.70f, "tree", 0.9f)
-        val scene = observation(listOf(right, left))
+        val scene = observation(emptyList())
 
-        // First unsuccessful anchor.
+        assertNull(planner.next(scene, 0L))
+        assertNull(planner.next(scene, 5750L))
+
+        val firstSpiral = planner.next(scene, ClimbingPlanner.STALL_TRIGGER_MS)
+        assertNotNull(firstSpiral)
+        assertTrue(firstSpiral!!.phase.startsWith("REMOLINO EN ESPIRAL"))
+        assertTrue(firstSpiral.keepTouch)
+        assertEquals("REMOLINO EN ESPIRAL", planner.phase())
+
+        val secondSpiral = planner.next(scene, 6250L)
+        assertNotNull(secondSpiral)
+        assertTrue(secondSpiral!!.keepTouch)
+        assertTrue(kotlin.math.abs(secondSpiral.toX - firstSpiral.toX) > 0.001f ||
+            kotlin.math.abs(secondSpiral.toY - firstSpiral.toY) > 0.001f)
+
+        val possibleGain = scene.copy(relativeHeight = 0.10f)
+        assertTrue(planner.next(possibleGain, 6500L)!!.keepTouch)
+        val release = planner.next(possibleGain.copy(relativeHeight = 0.11f), 6750L)!!
+        assertEquals("SOLTAR REMOLINO Y COMPROBAR", release.phase)
+        assertTrue(!release.keepTouch)
+        assertEquals("OBSERVAR AVANCE", planner.phase())
+
+        planner.next(possibleGain, 7000L)
+        planner.next(possibleGain.copy(relativeHeight = 0.11f), 7750L)
+        assertEquals(1, planner.stats().successfulMoves)
+        assertTrue(planner.stats().totalScore > 0f)
+    }
+
+    @Test fun stagnantSpiralHasTenSecondLimitAndReleasesFinger() {
+        val planner = ClimbingPlanner()
+        val scene = observation(emptyList())
         planner.next(scene, 0L)
-        planner.next(scene, 800L)
-        planner.next(scene, 1600L)
-        planner.next(scene, 2400L)
-        planner.next(scene, 3000L)
-        planner.next(scene, 3800L)
-        assertEquals(1, planner.stats().failedAttempts)
+        planner.next(scene, 6_000L)
 
-        // The alternate side also fails; the planner must then explore a circle.
-        planner.next(scene, 4000L)
-        planner.next(scene, 4800L)
-        planner.next(scene, 5600L)
-        planner.next(scene, 6400L)
-        planner.next(scene, 7000L)
-        val firstSweep = planner.next(scene, 7800L)
-
-        assertNotNull(firstSweep)
-        assertTrue(firstSweep!!.phase.startsWith("BARRIDO CIRCULAR"))
-        assertEquals("BARRIDO CIRCULAR", planner.phase())
-        assertTrue(firstSweep.keepTouch)
+        val timeout = planner.next(scene, 16_000L)!!
+        assertEquals("SOLTAR REMOLINO Y COMPROBAR", timeout.phase)
+        assertTrue(!timeout.keepTouch)
+        assertEquals("OBSERVAR AVANCE", planner.phase())
     }
 
     @Test fun fallCountsAsFailedAttemptAndPlannerKeepsSearching() {
