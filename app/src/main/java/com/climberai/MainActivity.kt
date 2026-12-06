@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -21,6 +22,8 @@ import com.climberai.learning.TinyAgent
 class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private val captureRequestCode = 7301
+    private val exportRequestCode = 7303
+    private val importRequestCode = 7304
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -110,8 +113,33 @@ class MainActivity : Activity() {
             refreshStatus()
         }
 
+        addButton(page, "EXPORTAR CEREBRO Y EXPERIENCIAS · JSON") {
+            if (SessionState.isLearning(this)) {
+                Toast.makeText(this, "Pausa el aprendizaje antes de exportar.", Toast.LENGTH_LONG).show()
+            } else {
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_TITLE, "climber-ai-backup.json")
+                }
+                startActivityForResult(intent, exportRequestCode)
+            }
+        }
+        addButton(page, "IMPORTAR CEREBRO Y EXPERIENCIAS · JSON") {
+            if (SessionState.isLearning(this)) {
+                Toast.makeText(this, "Pausa el aprendizaje antes de importar.", Toast.LENGTH_LONG).show()
+            } else {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivityForResult(intent, importRequestCode)
+            }
+        }
+
         val note = TextView(this).apply {
-            text = "SEGURIDAD\nLa app procesa fotogramas reducidos en memoria; no guarda capturas ni lee mensajes. Al cambiar a otra aplicación, la sesión se bloquea. La confirmación del paquete en la notificación es obligatoria. Los botones +1 y -1 enseñan a la IA qué resultado fue bueno o malo."
+            text = "SEGURIDAD Y COPIAS\nLa visión usa una cuadrícula espacial y cambios entre fotogramas; todavía no identifica objetos como una persona. No se guardan capturas. Exporta el cerebro a JSON antes de reinstalar o cambiar de versión. La copia incluye pesos, estadísticas y experiencias."
             textSize = 13f
             setTextColor(0xFFB8C7D9.toInt())
             setPadding(0, dp(18), 0, 0)
@@ -164,12 +192,40 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode == RESULT_OK && data?.data != null) {
+            when (requestCode) {
+                exportRequestCode -> exportBackup(data.data!!)
+                importRequestCode -> importBackup(data.data!!)
+            }
+        }
         if (requestCode == captureRequestCode && resultCode == RESULT_OK && data != null) {
             ClimberCaptureService.startCapture(this, resultCode, data)
             Toast.makeText(this, "Visión activada. Ahora detecta el juego.", Toast.LENGTH_LONG).show()
             SessionState.prefs(this).edit().putString(SessionState.STATUS, "Iniciando visión en directo").apply()
         }
         refreshStatus()
+    }
+
+    private fun exportBackup(uri: Uri) {
+        try {
+            val json = TinyAgent.exportBackup(this)
+            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(json) }
+                ?: throw IllegalStateException("No se pudo abrir el archivo de destino.")
+            Toast.makeText(this, "Copia JSON exportada correctamente.", Toast.LENGTH_LONG).show()
+        } catch (error: Exception) {
+            Toast.makeText(this, "Error al exportar: ${error.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun importBackup(uri: Uri) {
+        try {
+            val json = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: throw IllegalStateException("No se pudo leer el archivo.")
+            TinyAgent.importBackup(this, json)
+            Toast.makeText(this, "Cerebro y experiencias restaurados.", Toast.LENGTH_LONG).show()
+        } catch (error: Exception) {
+            Toast.makeText(this, "No se importó la copia: ${error.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun requestNotificationPermissionIfNeeded() {
