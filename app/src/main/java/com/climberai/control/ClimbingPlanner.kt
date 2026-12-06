@@ -120,6 +120,17 @@ class ClimbingPlanner {
     }
 
     @Synchronized
+    fun restoreBestRelativeHeight(height: Float) {
+        if (height.isFinite() && height > 0f) bestRelativeHeight = height.coerceIn(0f, 1f)
+    }
+
+    @Synchronized
+    fun restoreLastOutcome(points: Float, label: String?) {
+        if (points.isFinite()) lastScoreChange = points.coerceIn(-3f, 4f)
+        if (!label.isNullOrBlank()) lastScoreLabel = label.take(160)
+    }
+
+    @Synchronized
     fun restoreSupportBias(encoded: String?) {
         supportKindBias.clear()
         encoded.orEmpty().split(';').forEach { item ->
