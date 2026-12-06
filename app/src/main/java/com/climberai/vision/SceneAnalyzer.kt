@@ -206,13 +206,24 @@ object SceneAnalyzer {
             }
         }
 
+        val blockedTerrainMask = BooleanArray(gridW * gridH) { i ->
+            potMask[i] || skinMask[i] || yellowMask[i]
+        }
         val supports = if (playerDetected) {
-            detectSupports(red, green, blue, gray, gridW, gridH, playTop, pivotX, pivotY)
+            detectSupports(
+                red, green, blue, gray, gridW, gridH, playTop,
+                pivotX, pivotY, blockedTerrainMask
+            )
         } else emptyList()
 
+        // Measure the gap to a real surface below the cauldron, not any nearby edge
+        // above or inside the character. If none is visible, mark a conservative estimate.
         val groundY = supports
-            .filter { it.x in (pivotX - 0.22f)..(pivotX + 0.22f) && it.y > pivotY - 0.02f }
-            .minByOrNull { it.y - pivotY }
+            .filter {
+                it.x in (pivotX - 0.16f)..(pivotX + 0.16f) &&
+                    it.y > pivotY + 0.015f && it.y < pivotY + 0.32f
+            }
+            .minByOrNull { (it.y - pivotY) + abs(it.x - pivotX) * 0.35f }
             ?.y ?: (pivotY + 0.18f).coerceAtMost(0.92f)
         val relativeHeight = groundY - pivotY
 
@@ -337,7 +348,8 @@ object SceneAnalyzer {
         height: Int,
         playTop: Int,
         pivotX: Float,
-        pivotY: Float
+        pivotY: Float,
+        blockedMask: BooleanArray
     ): List<TerrainSupport> {
         val solid = BooleanArray(width * height)
         val woodMask = BooleanArray(width * height)
@@ -349,8 +361,8 @@ object SceneAnalyzer {
             val warmRock = r > 0.25f && r > g * 1.035f && g > b * 1.035f && l > 0.24f
             val grayRock = l > 0.28f && abs(r - g) < 0.13f && abs(g - b) < 0.16f
             val wood = r > g * 1.07f && g > b * 1.035f && r < 0.82f && l in 0.10f..0.72f
-            woodMask[i] = wood
-            solid[i] = warmRock || grayRock || wood
+            woodMask[i] = wood && !blockedMask[i]
+            solid[i] = !blockedMask[i] && (warmRock || grayRock || wood)
         }
 
         val bestByCell = HashMap<Int, TerrainSupport>()
