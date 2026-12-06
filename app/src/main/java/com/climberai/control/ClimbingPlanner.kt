@@ -164,6 +164,10 @@ class ClimbingPlanner {
             lastStatus = "No hay detección fiable del caldero/personaje; no envío toques."
             return null
         }
+        if (!observation.hammerDetected) {
+            lastStatus = "No se distingue la cabeza del martillo; detengo los toques para no adivinar coordenadas."
+            return null
+        }
 
         when (phase) {
             Phase.SEEK_SUPPORT -> {
