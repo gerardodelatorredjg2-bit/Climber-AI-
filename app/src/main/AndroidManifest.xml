@@ -18,6 +18,10 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".playback.PlaybackActivity"
+            android:exported="false" />
+
         <service
             android:name=".capture.ClimberCaptureService"
             android:exported="false"
