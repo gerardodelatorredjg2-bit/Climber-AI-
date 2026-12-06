@@ -117,6 +117,8 @@ object SceneAnalyzer {
         val skinComponents = components(skinMask, gridW, gridH, playTop)
             .filter { it.area in 5..260 && it.centerY > gridH * 0.30f }
             .filter { (it.maxX - it.minX + 1) in 2..30 && (it.maxY - it.minY + 1) in 2..30 }
+            // Components cut off by the screen edge are usually cliffs or foreground scenery.
+            .filter { it.minX > 3 && it.maxX < gridW - 4 && it.minY > playTop + 1 && it.maxY < gridH - 3 }
         val potComponents = components(potMask, gridW, gridH, playTop)
             .filter { it.area in 6..240 && it.centerY > gridH * 0.34f }
             .filter {
@@ -124,6 +126,8 @@ object SceneAnalyzer {
                 val h = it.maxY - it.minY + 1
                 w in 3..22 && h in 3..24 && w.toFloat() / h.toFloat() in 0.38f..2.15f
             }
+            // Do not mistake large orange rocks touching the right/left border for the cauldron.
+            .filter { it.minX > 3 && it.maxX < gridW - 4 && it.minY > playTop + 1 && it.maxY < gridH - 3 }
 
         val priorX = previousX
         val priorY = previousY
