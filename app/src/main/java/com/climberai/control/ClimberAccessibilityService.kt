@@ -130,6 +130,16 @@ class ClimberAccessibilityService : AccessibilityService() {
         val endY = (startY + direction.second * metrics.heightPixels * 0.22f)
             .coerceIn(2f, metrics.heightPixels - 2f)
 
+        prefs.edit().putString(
+            SessionState.LAST_GESTURE_COORDS,
+            "inicio %.0f%%, %.0f%% → fin %.0f%%, %.0f%%".format(
+                startX / metrics.widthPixels * 100f,
+                startY / metrics.heightPixels * 100f,
+                endX / metrics.widthPixels * 100f,
+                endY / metrics.heightPixels * 100f
+            )
+        ).apply()
+
         val path = Path().apply {
             moveTo(startX, startY)
             lineTo(endX, endY)
@@ -157,15 +167,19 @@ class ClimberAccessibilityService : AccessibilityService() {
             gesture,
             object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
+                    val completed = prefs.getInt(SessionState.COMPLETED_GESTURES, 0) + 1
                     prefs.edit()
-                        .putString(SessionState.LAST_GESTURE_RESULT, "completado · acción $action")
+                        .putInt(SessionState.COMPLETED_GESTURES, completed)
+                        .putString(SessionState.LAST_GESTURE_RESULT, "gesto completado por Android · acción $action")
                         .putLong(SessionState.LAST_GESTURE_AT, System.currentTimeMillis())
                         .apply()
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
+                    val cancelled = prefs.getInt(SessionState.CANCELLED_GESTURES, 0) + 1
                     prefs.edit()
-                        .putString(SessionState.LAST_GESTURE_RESULT, "cancelado por Android · acción $action")
+                        .putInt(SessionState.CANCELLED_GESTURES, cancelled)
+                        .putString(SessionState.LAST_GESTURE_RESULT, "gesto cancelado por Android · acción $action")
                         .putLong(SessionState.LAST_GESTURE_AT, System.currentTimeMillis())
                         .apply()
                 }
@@ -176,7 +190,7 @@ class ClimberAccessibilityService : AccessibilityService() {
             val count = prefs.getInt(SessionState.GESTURE_COUNT, 0) + 1
             prefs.edit()
                 .putInt(SessionState.GESTURE_COUNT, count)
-                .putString(SessionState.LAST_GESTURE_RESULT, "enviado · acción $action")
+                .putString(SessionState.LAST_GESTURE_RESULT, "aceptado por Android; esperando resultado · acción $action")
                 .putLong(SessionState.LAST_GESTURE_AT, System.currentTimeMillis())
                 .apply()
         } else {
