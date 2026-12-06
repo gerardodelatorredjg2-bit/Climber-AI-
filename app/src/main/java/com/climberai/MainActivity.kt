@@ -426,7 +426,9 @@ class MainActivity : Activity() {
                     .putString(SessionState.CLIMB_SUPPORT_BIAS, progress.optString("support_bias", ""))
                     .putString(SessionState.CLIMB_LAST_SCORE_LABEL, progress.optString("last_score_label", "Progreso importado"))
                     .apply()
-                ClimberCaptureService.reloadClimbingMemory(this)
+                if (SessionState.isCaptureActive(this)) {
+                    ClimberCaptureService.reloadClimbingMemory(this)
+                }
                 refreshStatus()
                 toast("Puntuación, nivel y preferencias de apoyos restaurados.")
             } else {
