@@ -36,6 +36,14 @@ class ClimbingPlannerTest {
         assertTrue(planner.status().contains("No encuentro"))
     }
 
+    @Test fun missingHammerHeadMeansNoTouch() {
+        val planner = ClimbingPlanner()
+        val observation = observation(listOf(TerrainSupport(0.62f, 0.70f, "rock", 0.9f)))
+            .copy(hammerDetected = false)
+        assertNull(planner.next(observation, 0L))
+        assertTrue(planner.status().contains("cabeza del martillo"))
+    }
+
     @Test fun firstMoveTargetsReachableSupportNotRandomDirection() {
         val planner = ClimbingPlanner()
         val support = TerrainSupport(0.62f, 0.70f, "rock", 0.8f)
