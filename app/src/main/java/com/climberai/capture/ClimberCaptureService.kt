@@ -26,6 +26,7 @@ import com.climberai.control.AgentActionReceiver
 import com.climberai.control.ClimberAccessibilityService
 import com.climberai.learning.TinyAgent
 import com.climberai.vision.FrameEncoder
+import com.climberai.vision.SceneAnalyzer
 
 class ClimberCaptureService : Service() {
     companion object {
@@ -110,6 +111,7 @@ class ClimberCaptureService : Service() {
         }, Handler(mainLooper))
 
         FrameEncoder.reset()
+        SceneAnalyzer.reset()
         lastDecisionAt = 0L
 
         val density = resources.displayMetrics.densityDpi
@@ -151,12 +153,41 @@ class ClimberCaptureService : Service() {
         ) return
 
         val now = SystemClock.elapsedRealtime()
-        if (now - lastDecisionAt < 1500L) return
+        if (now - lastDecisionAt < 850L) return
         lastDecisionAt = now
+
+        val analysis = try { SceneAnalyzer.analyze(image, now) } catch (_: Exception) { null }
+        if (analysis != null) {
+            val prefs = SessionState.prefs(this)
+            val player = if (analysis.playerDetected) {
+                "detectado · " + (analysis.playerConfidence * 100).toInt() + "% · x=" + (analysis.playerX * 100).toInt() + " y=" + (analysis.playerY * 100).toInt()
+            } else "buscando"
+            val hammer = if (analysis.hammerDetected) {
+                "estimado · " + (analysis.hammerConfidence * 100).toInt() + "% · " + analysis.hammerAngle.toInt() + "°
+            } else "sin confirmar"
+            val support = if (analysis.platformDetected) {
+                "plataforma estimada · y=" + (analysis.platformY * 100).toInt() + "%"
+            } else if (analysis.cliffRisk) "posible borde / precipicio" else "sin apoyo confirmado"
+            prefs.edit()
+                .putString(SessionState.SCENE_STATUS, analysis.description)
+                .putString(SessionState.SCENE_PLAYER, player)
+                .putString(SessionState.SCENE_HAMMER, hammer)
+                .putString(SessionState.SCENE_SUPPORT, support)
+                .putString(SessionState.SCENE_ORIENTATION, analysis.orientation)
+                .putFloat(SessionState.SCENE_REWARD, analysis.reward)
+                .putInt(SessionState.FRAME_COUNT, prefs.getInt(SessionState.FRAME_COUNT, 0) + 1)
+                .apply()
+            if (analysis.reward != 0f) TinyAgent.reward(this, analysis.reward)
+        }
 
         val features = try { FrameEncoder.encode(image) } catch (_: Exception) { return }
         val action = TinyAgent.initialize(this).chooseAction(features)
-        ClimberAccessibilityService.performLearnedAction(action)
+        val dispatched = ClimberAccessibilityService.performLearnedAction(action)
+        if (!dispatched) {
+            SessionState.prefs(this).edit()
+                .putString(SessionState.LAST_GESTURE_RESULT, "orden no enviada: revisa el juego en primer plano")
+                .apply()
+        }
     }
 
     private fun startAsForeground(notification: Notification) {
