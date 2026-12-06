@@ -37,6 +37,7 @@ class ClimberAccessibilityService : AccessibilityService() {
     private var aiStroke: GestureDescription.StrokeDescription? = null
     private var aiLastX: Float? = null
     private var aiLastY: Float? = null
+    private var releasePointerAfterGesture = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -252,6 +253,8 @@ class ClimberAccessibilityService : AccessibilityService() {
                     aiLastX = endX
                     aiLastY = endY
                     aiStroke = if (willContinue) stroke else null
+                    val shouldRelease = releasePointerAfterGesture && willContinue
+                    if (!willContinue) releasePointerAfterGesture = false
                     val completed = prefs.getInt(SessionState.COMPLETED_GESTURES, 0) + 1
                     prefs.edit()
                         .putInt(SessionState.COMPLETED_GESTURES, completed)
@@ -262,6 +265,10 @@ class ClimberAccessibilityService : AccessibilityService() {
                         .putString(SessionState.LAST_GESTURE_COORDS, "(${(startX / width * 100).toInt()}%, ${(startY / height * 100).toInt()}) → (${(endX / width * 100).toInt()}%, ${(endY / height * 100).toInt()})")
                         .putLong(SessionState.LAST_GESTURE_AT, System.currentTimeMillis())
                         .apply()
+                    if (shouldRelease) {
+                        releasePointerAfterGesture = false
+                        mainHandler.post { releaseAiPointer() }
+                    }
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
@@ -269,6 +276,7 @@ class ClimberAccessibilityService : AccessibilityService() {
                     aiStroke = null
                     aiLastX = null
                     aiLastY = null
+                    releasePointerAfterGesture = false
                     val cancelled = prefs.getInt(SessionState.CANCELLED_GESTURES, 0) + 1
                     prefs.edit()
                         .putInt(SessionState.CANCELLED_GESTURES, cancelled)
@@ -300,11 +308,17 @@ class ClimberAccessibilityService : AccessibilityService() {
     }
 
     private fun releaseAiPointer() {
+        if (gestureInFlight) {
+            // If a drag is already being dispatched, release as soon as its callback arrives.
+            releasePointerAfterGesture = true
+            return
+        }
         val previous = aiStroke
-        if (Build.VERSION.SDK_INT < 26 || previous == null || !previous.willContinue() || gestureInFlight) {
+        if (Build.VERSION.SDK_INT < 26 || previous == null || !previous.willContinue()) {
             aiStroke = null
             aiLastX = null
             aiLastY = null
+            releasePointerAfterGesture = false
             return
         }
         val x = aiLastX ?: return
@@ -355,6 +369,7 @@ class ClimberAccessibilityService : AccessibilityService() {
         aiStroke = null
         aiLastX = null
         aiLastY = null
+        releasePointerAfterGesture = false
         if (activeService === this) activeService = null
         super.onDestroy()
     }
