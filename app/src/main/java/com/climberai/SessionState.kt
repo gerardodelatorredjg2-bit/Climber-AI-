@@ -25,6 +25,13 @@ object SessionState {
     const val SCENE_SUPPORT = "scene_support"
     const val SCENE_ORIENTATION = "scene_orientation"
     const val SCENE_REWARD = "scene_reward"
+    const val SCENE_HEIGHT = "scene_height"
+    const val SCENE_POT = "scene_pot"
+    const val CLIMB_PHASE = "climb_phase"
+    const val CLIMB_STATUS = "climb_status"
+    const val CLIMB_ATTEMPTS = "climb_attempts"
+    const val CLIMB_SUCCESSES = "climb_successes"
+    const val CLIMB_FAILURES = "climb_failures"
     // GESTURE_COUNT counts gestures accepted by Android, not player movement.
     const val GESTURE_COUNT = "gesture_count"
     const val COMPLETED_GESTURES = "completed_gestures"
