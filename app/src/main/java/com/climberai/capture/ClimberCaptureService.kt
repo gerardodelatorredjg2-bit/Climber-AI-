@@ -54,6 +54,7 @@ class ClimberCaptureService : Service() {
             SessionState.prefs(context).edit()
                 .putBoolean(SessionState.LEARNING, false)
                 .putBoolean(SessionState.LOCKED, false)
+                .putBoolean(SessionState.CAPTURE_ACTIVE, false)
                 .putString(SessionState.STATUS, reason)
                 .apply()
             context.startService(Intent(context, ClimberCaptureService::class.java).setAction(ACTION_STOP_CAPTURE))
@@ -101,6 +102,7 @@ class ClimberCaptureService : Service() {
                 SessionState.prefs(this@ClimberCaptureService).edit()
                     .putBoolean(SessionState.LEARNING, false)
                     .putBoolean(SessionState.LOCKED, false)
+                    .putBoolean(SessionState.CAPTURE_ACTIVE, false)
                     .putString(SessionState.STATUS, "Android detuvo la captura de pantalla.")
                     .apply()
                 stopCapture()
@@ -132,7 +134,10 @@ class ClimberCaptureService : Service() {
             null,
             workerHandler
         )
-        SessionState.prefs(this).edit().putString(SessionState.STATUS, "Visión en directo activa").apply()
+        SessionState.prefs(this).edit()
+            .putBoolean(SessionState.CAPTURE_ACTIVE, true)
+            .putString(SessionState.STATUS, "Visión en directo activa")
+            .apply()
         updateNotification()
     }
 
@@ -148,7 +153,6 @@ class ClimberCaptureService : Service() {
 
         val features = try { FrameEncoder.encode(image) } catch (_: Exception) { return }
         val action = TinyAgent.initialize(this).chooseAction(features)
-        // The accessibility service rechecks the foreground package immediately before dispatch.
         ClimberAccessibilityService.performLearnedAction(action)
     }
 
@@ -190,11 +194,7 @@ class ClimberCaptureService : Service() {
             this, 1, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val builder = if (Build.VERSION.SDK_INT >= 26) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            Notification.Builder(this)
-        }
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID) else Notification.Builder(this)
         builder
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle("Climber AI")
@@ -217,11 +217,8 @@ class ClimberCaptureService : Service() {
         } else if (locked) {
             builder.addAction(action("+1 progreso", AgentActionReceiver.ACTION_REWARD, 4))
             builder.addAction(action("-1 caída", AgentActionReceiver.ACTION_PENALTY, 5))
-            if (learning) {
-                builder.addAction(action("Pausar", AgentActionReceiver.ACTION_PAUSE, 6))
-            } else {
-                builder.addAction(action("Aprender", AgentActionReceiver.ACTION_START_LEARNING, 7))
-            }
+            if (learning) builder.addAction(action("Pausar", AgentActionReceiver.ACTION_PAUSE, 6))
+            else builder.addAction(action("Aprender", AgentActionReceiver.ACTION_START_LEARNING, 7))
         }
         builder.addAction(action("Detener", AgentActionReceiver.ACTION_STOP, 8))
         return builder.build()
@@ -261,6 +258,7 @@ class ClimberCaptureService : Service() {
 
     private fun stopCapture() {
         stopProjection()
+        SessionState.prefs(this).edit().putBoolean(SessionState.CAPTURE_ACTIVE, false).apply()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
