@@ -9,7 +9,7 @@ import kotlin.math.sin
 /**
  * Low-cost Getting Over It scene heuristics. This is not a pretrained object detector:
  * it estimates skin-coloured player regions, radial tool edges and horizontal supports.
- * Every estimate carries confidence and automatic rewards are gated by tracking confidence.
+ * Every estimate carries confidence; rewards require measured character movement or a fall.
  */
 object SceneAnalyzer {
     data class Result(
@@ -38,7 +38,6 @@ object SceneAnalyzer {
     private var lastFallAt = 0L
     private var lastPlayerSeenAt = 0L
     private var missingFrames = 0
-    private var stableSince = 0L
 
     @Synchronized
     fun reset() {
@@ -48,7 +47,6 @@ object SceneAnalyzer {
         lastFallAt = 0L
         lastPlayerSeenAt = 0L
         missingFrames = 0
-        stableSince = 0L
     }
 
     @Synchronized
@@ -227,25 +225,17 @@ object SceneAnalyzer {
             oldY > 0.42f && lastPlayerSeenAt > 0L && now - lastPlayerSeenAt > 2500L
         val fallDetected = (suddenDrop || disappeared) && now - lastFallAt > 2500L
 
-        var reward = 0f
-        if (fallDetected) {
-            reward = -0.9f
-            lastFallAt = now
+        // Standing still on a platform is not progress. Never reward a static scene.
+        val reward = MotionRewardPolicy.reward(
+            fallDetected = fallDetected,
+            playerDetected = playerDetected,
+            hasPreviousPlayerPosition = oldY != null,
+            verticalDelta = dy,
+            millisSinceLastReward = now - lastRewardAt
+        )
+        if (reward != 0f) {
+            if (fallDetected) lastFallAt = now
             lastRewardAt = now
-            stableSince = 0L
-        } else if (playerDetected && oldY != null && dy < -0.025f &&
-            now - lastRewardAt > 1800L) {
-            reward = 0.30f
-            lastRewardAt = now
-            stableSince = 0L
-        } else if (playerDetected && platformDetected) {
-            if (stableSince == 0L) stableSince = now
-            if (now - stableSince > 3500L && now - lastRewardAt > 3500L) {
-                reward = 0.06f
-                lastRewardAt = now
-            }
-        } else {
-            stableSince = 0L
         }
 
         val orientation = if (hammerDetected && abs(dx) > 0.018f) {
