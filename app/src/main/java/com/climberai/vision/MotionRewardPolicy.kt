@@ -6,11 +6,12 @@ object MotionRewardPolicy {
         fallDetected: Boolean,
         playerDetected: Boolean,
         hasPreviousPlayerPosition: Boolean,
+        playerConfidence: Float,
         verticalDelta: Float,
         millisSinceLastReward: Long
     ): Float {
         if (fallDetected) return -0.9f
-        if (playerDetected && hasPreviousPlayerPosition &&
+        if (playerDetected && hasPreviousPlayerPosition && playerConfidence >= 0.35f &&
             verticalDelta < -0.025f && millisSinceLastReward > 1800L
         ) return 0.30f
         return 0f
