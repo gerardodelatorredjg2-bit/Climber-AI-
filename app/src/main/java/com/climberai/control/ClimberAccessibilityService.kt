@@ -162,6 +162,19 @@ class ClimberAccessibilityService : AccessibilityService() {
             return true
         }
 
+        // Keep the visible status useful when Android reports a different or missing root.
+        val waitReason = when {
+            activePackage == ForegroundWindowResolver.SYSTEM_UI_PACKAGE ->
+                "El panel de notificaciones sigue delante; esperando que se cierre."
+            activePackage != null ->
+                "Android informa que la ventana activa es $activePackage, no Getting Over It."
+            lastForegroundApp == target ->
+                "Android no informa la raíz activa; se conserva el último evento del juego y se reintentará."
+            else ->
+                "No llega un evento de ventana de Getting Over It. Última aplicación: ${lastForegroundApp ?: "desconocida"}."
+        }
+        prefs.edit().putString(SessionState.STATUS, waitReason).apply()
+
         // A known different root or the open notification shade blocks all game gestures.
         if (activePackage != null) lastObservedPackage = activePackage
         return false
