@@ -144,6 +144,47 @@ class ClimbingPlannerTest {
         assertEquals(0.35f, planner.stats().lastScoreChange, 0f)
     }
 
+    @Test fun plannerDoesNotPretendContactWhenHammerNeverReachesSupport() {
+        val planner = ClimbingPlanner()
+        val farSupport = TerrainSupport(0.82f, 0.70f, "rock", 0.9f)
+        val scene = observation(listOf(farSupport))
+
+        assertEquals("COLOCAR MARTILLO", planner.next(scene, 0L)!!.phase)
+        assertEquals("CORREGIR CONTACTO", planner.next(scene, 800L)!!.phase)
+        assertEquals("CORREGIR CONTACTO", planner.next(scene, 1600L)!!.phase)
+        assertEquals("SOLTAR APOYO FALLIDO", planner.next(scene, 2400L)!!.phase)
+        assertEquals(1, planner.stats().failedAttempts)
+    }
+
+    @Test fun repeatedStagnationTriggersEightSegmentCircularRecoverySweep() {
+        val planner = ClimbingPlanner()
+        val right = TerrainSupport(0.62f, 0.70f, "rock", 0.9f)
+        val left = TerrainSupport(0.38f, 0.70f, "tree", 0.9f)
+        val scene = observation(listOf(right, left))
+
+        // First unsuccessful anchor.
+        planner.next(scene, 0L)
+        planner.next(scene, 800L)
+        planner.next(scene, 1600L)
+        planner.next(scene, 2400L)
+        planner.next(scene, 3000L)
+        planner.next(scene, 3800L)
+        assertEquals(1, planner.stats().failedAttempts)
+
+        // The alternate side also fails; the planner must then explore a circle.
+        planner.next(scene, 4000L)
+        planner.next(scene, 4800L)
+        planner.next(scene, 5600L)
+        planner.next(scene, 6400L)
+        planner.next(scene, 7000L)
+        val firstSweep = planner.next(scene, 7800L)
+
+        assertNotNull(firstSweep)
+        assertTrue(firstSweep!!.phase.startsWith("BARRIDO CIRCULAR"))
+        assertEquals("BARRIDO CIRCULAR", planner.phase())
+        assertTrue(firstSweep.keepTouch)
+    }
+
     @Test fun fallCountsAsFailedAttemptAndPlannerKeepsSearching() {
         val planner = ClimbingPlanner()
         val support = TerrainSupport(0.62f, 0.70f, "rock", 0.8f)
