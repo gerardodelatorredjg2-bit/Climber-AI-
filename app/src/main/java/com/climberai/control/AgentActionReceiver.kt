@@ -1,0 +1,80 @@
+package com.climberai.control
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import com.climberai.SessionState
+import com.climberai.capture.ClimberCaptureService
+import com.climberai.learning.TinyAgent
+
+class AgentActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val action = intent?.action ?: return
+        val prefs = SessionState.prefs(context)
+
+        when (action) {
+            ACTION_CONFIRM_TARGET -> {
+                val pending = prefs.getString(SessionState.PENDING_PACKAGE, null) ?: return
+                prefs.edit()
+                    .putString(SessionState.TARGET_PACKAGE, pending)
+                    .putString(SessionState.PENDING_PACKAGE, null)
+                    .putBoolean(SessionState.LOCKED, true)
+                    .putBoolean(SessionState.LEARNING, false)
+                    .putString(SessionState.STATUS, "Juego bloqueado: $pending. Pulsa Iniciar aprendizaje.")
+                    .apply()
+                ClimberCaptureService.refreshNotification(context)
+            }
+            ACTION_CANCEL_TARGET -> {
+                prefs.edit()
+                    .putString(SessionState.PENDING_PACKAGE, null)
+                    .putBoolean(SessionState.AWAITING_TARGET, false)
+                    .putBoolean(SessionState.LOCKED, false)
+                    .putBoolean(SessionState.LEARNING, false)
+                    .putString(SessionState.STATUS, "Detección cancelada")
+                    .apply()
+                ClimberCaptureService.refreshNotification(context)
+            }
+            ACTION_REWARD -> {
+                if (SessionState.isLocked(context)) TinyAgent.reward(context, 1f)
+                ClimberCaptureService.refreshNotification(context)
+            }
+            ACTION_PENALTY -> {
+                if (SessionState.isLocked(context)) TinyAgent.reward(context, -1f)
+                ClimberCaptureService.refreshNotification(context)
+            }
+            ACTION_START_LEARNING -> {
+                if (SessionState.isLocked(context)) {
+                    prefs.edit().putBoolean(SessionState.LEARNING, true)
+                        .putString(SessionState.STATUS, "Aprendizaje activo").apply()
+                }
+                ClimberCaptureService.refreshNotification(context)
+            }
+            ACTION_PAUSE -> {
+                prefs.edit().putBoolean(SessionState.LEARNING, false)
+                    .putString(SessionState.STATUS, "Aprendizaje pausado").apply()
+                ClimberCaptureService.refreshNotification(context)
+            }
+            ACTION_STOP -> {
+                prefs.edit()
+                    .putBoolean(SessionState.AWAITING_TARGET, false)
+                    .putBoolean(SessionState.LOCKED, false)
+                    .putBoolean(SessionState.LEARNING, false)
+                    .putString(SessionState.PENDING_PACKAGE, null)
+                    .putString(SessionState.TARGET_PACKAGE, null)
+                    .putString(SessionState.STATUS, "Detenido desde la notificación")
+                    .apply()
+                ClimberCaptureService.requestStop(context, "Detenido desde la notificación")
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_CONFIRM_TARGET = "com.climberai.CONFIRM_TARGET"
+        const val ACTION_CANCEL_TARGET = "com.climberai.CANCEL_TARGET"
+        const val ACTION_REWARD = "com.climberai.REWARD"
+        const val ACTION_PENALTY = "com.climberai.PENALTY"
+        const val ACTION_START_LEARNING = "com.climberai.START_LEARNING"
+        const val ACTION_PAUSE = "com.climberai.PAUSE"
+        const val ACTION_STOP = "com.climberai.STOP"
+    }
+}
