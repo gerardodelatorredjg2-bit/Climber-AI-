@@ -60,7 +60,7 @@ The backup includes weights, model statistics, and bounded experience history. K
 3. Start screen capture and approve Android's screen-sharing prompt.
 4. Tap **Detectar Getting Over It** and switch directly to the game.
 5. Confirm the detected package in the Climber AI notification.
-6. Tap **Aprender** in that notification. Merely pressing New Game does not start gesture control.
+6. Confirm the game in the notification. Learning starts automatically when you return to Getting Over It; the notification then lets you pause or send manual feedback.
 7. Watch the in-app diagnostics for player/hammer/support estimates and for the last gesture result.
 
 Use **+1 progreso** or **-1 caída** in the notification to provide manual feedback when the automatic estimate is wrong.
