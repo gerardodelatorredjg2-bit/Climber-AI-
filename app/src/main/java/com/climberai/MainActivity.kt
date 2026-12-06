@@ -149,7 +149,7 @@ class MainActivity : Activity() {
         }
         notice.addView(label("IMPORTANTE · INICIAR EL MOVIMIENTO", 12f, 0xFFB7F3A7.toInt(), true), matchWrap())
         notice.addView(label(
-            "Cuando confirmes el juego en la notificación, el aprendizaje se activará automáticamente al volver a Getting Over It. New Game inicia la partida, pero es la confirmación de Climber AI la que autoriza los gestos.",
+            "Al confirmar el juego, Climber AI hará una cuenta atrás 3, 2, 1. No enviará gestos hasta comprobar que Getting Over It está de nuevo en primer plano. New Game inicia la partida; la confirmación autoriza el control.",
             13f, text, false
         ).apply { setPadding(0, dp(7), 0, 0); setLineSpacing(dp(3).toFloat(), 1.0f) }, matchWrap())
         page.addView(notice, matchWrap().apply { topMargin = dp(10) })
