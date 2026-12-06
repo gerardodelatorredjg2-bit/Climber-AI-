@@ -91,6 +91,7 @@ class ClimberAccessibilityService : AccessibilityService() {
         if (!locked) return
 
         if (isWindowState && packageName == "com.android.systemui") {
+            releaseAiPointer()
             prefs.edit()
                 .putString(SessionState.ACTIVE_WINDOW_PACKAGE, packageName)
                 .putString(SessionState.STATUS, "Panel de Android abierto; esperando a que vuelva el juego.")
@@ -122,6 +123,7 @@ class ClimberAccessibilityService : AccessibilityService() {
                 }
             }
         } else if (isWindowState && packageName != "com.android.systemui") {
+            releaseAiPointer()
             prefs.edit()
                 .putString(SessionState.ACTIVE_WINDOW_PACKAGE, packageName)
                 .putString(SessionState.STATUS, "Control pausado: $packageName está delante. Vuelve a Getting Over It.")
@@ -336,6 +338,7 @@ class ClimberAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        releaseAiPointer()
         SessionState.prefs(this).edit()
             .putString(SessionState.LAST_GESTURE_RESULT, "servicio de accesibilidad interrumpido")
             .apply()
@@ -343,7 +346,9 @@ class ClimberAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         gestureInFlight = false
-        TinyAgent.discardPendingDecision(this)
+        aiStroke = null
+        aiLastX = null
+        aiLastY = null
         if (activeService === this) activeService = null
         super.onDestroy()
     }
