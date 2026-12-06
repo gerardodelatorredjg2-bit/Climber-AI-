@@ -6,13 +6,11 @@ import android.graphics.Path
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.Build
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import com.climberai.SessionState
 import com.climberai.capture.ClimberCaptureService
-import com.climberai.control.PlannedTouch
 
 class ClimberAccessibilityService : AccessibilityService() {
     companion object {
@@ -270,6 +268,7 @@ class ClimberAccessibilityService : AccessibilityService() {
                     val cancelled = prefs.getInt(SessionState.CANCELLED_GESTURES, 0) + 1
                     prefs.edit()
                         .putInt(SessionState.CANCELLED_GESTURES, cancelled)
+                        .putBoolean(SessionState.CLIMB_GESTURE_FAILED, true)
                         .putString(SessionState.LAST_GESTURE_RESULT, "Android canceló el toque · ${plan.phase}")
                         .putLong(SessionState.LAST_GESTURE_AT, System.currentTimeMillis())
                         .apply()
@@ -288,7 +287,10 @@ class ClimberAccessibilityService : AccessibilityService() {
             aiStroke = null
             aiLastX = null
             aiLastY = null
-            prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "Android rechazó el toque · ${plan.phase}").apply()
+            prefs.edit()
+                .putBoolean(SessionState.CLIMB_GESTURE_FAILED, true)
+                .putString(SessionState.LAST_GESTURE_RESULT, "Android rechazó el toque · ${plan.phase}")
+                .apply()
         }
         return accepted
     }
