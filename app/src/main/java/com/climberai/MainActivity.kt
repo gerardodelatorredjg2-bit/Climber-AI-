@@ -92,18 +92,8 @@ class MainActivity : Activity() {
                 refreshStatus()
             }
         }
-        addButton(page, "4 · INICIAR APRENDIZAJE") {
-            if (SessionState.isLocked(this)) {
-                SessionState.prefs(this).edit()
-                    .putBoolean(SessionState.LEARNING, true)
-                    .putString(SessionState.STATUS, "Aprendizaje activo")
-                    .apply()
-                ClimberCaptureService.refreshNotification(this)
-                Toast.makeText(this, "La IA ya puede experimentar dentro del juego.", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this, "Primero detecta y confirma Getting Over It en la notificación.", Toast.LENGTH_LONG).show()
-            }
-            refreshStatus()
+        addButton(page, "4 · INICIAR DESDE LA NOTIFICACIÓN") {
+            Toast.makeText(this, "Para no salir del juego, vuelve a Getting Over It y pulsa «Aprender» en la notificación de Climber AI.", Toast.LENGTH_LONG).show()
         }
         addButton(page, "DETENER TODO") {
             SessionState.prefs(this).edit()
