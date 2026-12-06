@@ -7,8 +7,8 @@ Climber AI is an Android prototype exploring on-device visual learning for **Get
 - User-consented live screen capture with Android MediaProjection.
 - AccessibilityService gesture control, gated by the exact target-game package.
 - Game Lock: leaving the game stops the session; system UI suspends gestures.
-- Spatial-temporal visual encoder: 12x8 coarse luminance plus 16x12 luminance, frame difference, horizontal gradients, and vertical gradients.
-- Small on-device policy: 864 visual features → 24 hidden units → 8 gesture choices.
+- Spatial-temporal visual encoder: 12x8 coarse luminance plus 16x12 luminance, frame difference, horizontal/vertical gradients, and red-green/blue-green chroma cues.
+- Small on-device policy: 1,248 visual features → 24 hidden units → 8 gesture choices.
 - Recent-action trajectory: manual reward/penalty is assigned across up to 24 recent decisions with a discount.
 - Private SQLite experience log, bounded to 12,000 examples.
 - JSON backup/restore for model weights, statistics, and experience records.
@@ -44,7 +44,7 @@ Before reinstalling or switching signing identities:
 5. Open Climber AI and tap **IMPORTAR CEREBRO Y EXPERIENCIAS · JSON**.
 6. Select the saved file.
 
-The backup includes the neural weights, model statistics, and bounded experience history. The JSON schema is versioned; a future app version must keep a compatible importer or provide a migration before changing the model architecture. Keep more than one copy of important backups.
+The backup includes the neural weights, model statistics, and bounded experience history. The JSON schema 3 is versioned; a future app version must keep a compatible importer or provide a migration before changing the model architecture. Keep more than one copy of important backups.
 
 ## First-run steps
 
