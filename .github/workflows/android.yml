@@ -28,6 +28,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Run logic regression tests
+        run: gradle --no-daemon testDebugUnitTest
       - name: Prepare stable release signing key
         if: env.HAS_SIGNING_KEY == 'true'
         env:
