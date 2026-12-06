@@ -1,6 +1,10 @@
 package com.climberai.control
 
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.PI
 
 data class TerrainSupport(
     val x: Float,
@@ -52,7 +56,7 @@ data class ClimbingStats(
  * releases, then scores only the measured result. Repeated failed anchors are cooled down.
  */
 class ClimbingPlanner {
-    private enum class Phase { SEEK_SUPPORT, PRESS, PULL, RELEASE, OBSERVE }
+    private enum class Phase { SEEK_SUPPORT, PRESS, PULL, RELEASE, OBSERVE, RECOVERY_SWEEP }
 
     private var phase = Phase.SEEK_SUPPORT
     private var anchor: TerrainSupport? = null
@@ -60,6 +64,14 @@ class ClimbingPlanner {
     private var heightAtAttempt = 0f
     private var playerYAtAttempt = 0f
     private var playerXAtAttempt = 0f
+    private var contactRetries = 0
+    private var recoveryStep = 0
+    private var recoveryCenterX = 0f
+    private var recoveryCenterY = 0f
+    private var recoveryRadius = 0.18f
+    private var recoveryAngle = 0.0
+    private var recoveryLastX = 0f
+    private var recoveryLastY = 0f
     private var verificationAt = 0L
     private var firstVerifyHeight = 0f
     private var firstVerifyPlayerY = 0f
@@ -91,6 +103,14 @@ class ClimbingPlanner {
         heightAtAttempt = 0f
         playerYAtAttempt = 0f
         playerXAtAttempt = 0f
+        contactRetries = 0
+        recoveryStep = 0
+        recoveryCenterX = 0f
+        recoveryCenterY = 0f
+        recoveryRadius = 0.18f
+        recoveryAngle = 0.0
+        recoveryLastX = 0f
+        recoveryLastY = 0f
         verificationAt = 0L
         firstVerifyHeight = 0f
         firstVerifyPlayerY = 0f
@@ -203,6 +223,7 @@ class ClimbingPlanner {
                 playerYAtAttempt = observation.playerY
                 playerXAtAttempt = observation.playerX
                 verificationAt = 0L
+                contactRetries = 0
                 attemptStartedAt = now
                 attempts++
                 phase = Phase.PRESS
@@ -230,6 +251,32 @@ class ClimbingPlanner {
                 val point = anchor ?: run {
                     phase = Phase.SEEK_SUPPORT
                     return null
+                }
+                val hammerGap = hypot((observation.hammerX - point.x) * 1.45f, observation.hammerY - point.y)
+                if (hammerGap > 0.115f && contactRetries < 2) {
+                    contactRetries++
+                    lastStatus = "El martillo aún no ha llegado al apoyo · corrigiendo contacto ${contactRetries}/2."
+                    return PlannedTouch(
+                        observation.hammerX, observation.hammerY, point.x, point.y,
+                        durationMs = 520L, keepTouch = true,
+                        phase = "CORREGIR CONTACTO",
+                        reason = "No simulo un agarre: vuelvo a llevar la punta detectada al punto elegido."
+                    )
+                }
+                if (hammerGap > 0.18f) {
+                    attemptedAnchors[anchorKey(point)] = now
+                    anchor = null
+                    phase = Phase.SEEK_SUPPORT
+                    failedAttempts++
+                    preferredSide *= -1f
+                    torqueDirection *= -1f
+                    lastStatus = "No hubo contacto real con el apoyo · lo descarto y pruebo otro."
+                    return PlannedTouch(
+                        observation.hammerX, observation.hammerY,
+                        observation.hammerX, observation.hammerY,
+                        durationMs = 60L, keepTouch = false,
+                        phase = "SOLTAR APOYO FALLIDO", reason = lastStatus
+                    )
                 }
                 phase = Phase.PULL
                 lastCursorX = point.x
@@ -285,6 +332,36 @@ class ClimbingPlanner {
                     keepTouch = false,
                     phase = "SOLTAR Y OBSERVAR",
                     reason = "Suelto el toque en el punto final del arco para medir altura y estabilidad."
+                )
+            }
+
+            Phase.RECOVERY_SWEEP -> {
+                val nextStep = recoveryStep + 1
+                val angle = recoveryAngle + (2.0 * PI * nextStep / 8.0)
+                val nextX = (recoveryCenterX + cos(angle).toFloat() * recoveryRadius / 1.45f).coerceIn(0.06f, 0.94f)
+                val nextY = (recoveryCenterY + sin(angle).toFloat() * recoveryRadius).coerceIn(0.22f, 0.90f)
+                val finalStep = nextStep >= 8
+                recoveryStep = nextStep
+                val fromX = recoveryLastX
+                val fromY = recoveryLastY
+                recoveryLastX = nextX
+                recoveryLastY = nextY
+                if (finalStep) {
+                    phase = Phase.OBSERVE
+                    attemptStartedAt = now
+                    heightAtAttempt = observation.relativeHeight
+                    playerYAtAttempt = observation.playerY
+                    playerXAtAttempt = observation.playerX
+                    verificationAt = 0L
+                    lastStatus = "Barrido circular terminado · soltando y comprobando si el martillo encontró apoyo."
+                } else {
+                    lastStatus = "Barrido circular ${nextStep}/8 · buscando contacto con suelo, roca o madera."
+                }
+                return PlannedTouch(
+                    fromX, fromY, nextX, nextY,
+                    durationMs = 260L, keepTouch = !finalStep,
+                    phase = if (finalStep) "SOLTAR BARRIDO" else "BARRIDO CIRCULAR ${nextStep}/8",
+                    reason = "Exploro un círculo controlado alrededor del caldero; no sumo puntos hasta medir movimiento real."
                 )
             }
 
@@ -367,9 +444,38 @@ class ClimbingPlanner {
                 verificationAt = 0L
                 anchor = null
                 phase = Phase.SEEK_SUPPORT
+                if (!outcome.progress && !outcome.reposition && failedAttempts >= 2 && failedAttempts % 3 == 2) {
+                    return beginRecoverySweep(observation)
+                }
                 return null
             }
         }
+    }
+
+    private fun beginRecoverySweep(observation: ClimbObservation): PlannedTouch {
+        recoveryCenterX = observation.playerX
+        recoveryCenterY = observation.playerY
+        val dx = (observation.hammerX - observation.playerX) * 1.45f
+        val dy = observation.hammerY - observation.playerY
+        recoveryRadius = hypot(dx, dy).coerceIn(0.13f, 0.25f)
+        recoveryAngle = atan2(dy.toDouble(), dx.toDouble())
+        recoveryStep = 0
+        recoveryLastX = observation.hammerX.coerceIn(0.06f, 0.94f)
+        recoveryLastY = observation.hammerY.coerceIn(0.22f, 0.90f)
+        phase = Phase.RECOVERY_SWEEP
+        lastStatus = "Estancamiento repetido · inicio un barrido circular controlado para buscar suelo y apoyos bajos."
+        val angle = recoveryAngle + PI / 4.0
+        val targetX = (recoveryCenterX + cos(angle).toFloat() * recoveryRadius / 1.45f).coerceIn(0.06f, 0.94f)
+        val targetY = (recoveryCenterY + sin(angle).toFloat() * recoveryRadius).coerceIn(0.22f, 0.90f)
+        recoveryStep = 1
+        recoveryLastX = targetX
+        recoveryLastY = targetY
+        return PlannedTouch(
+            observation.hammerX, observation.hammerY, targetX, targetY,
+            durationMs = 260L, keepTouch = true,
+            phase = "BARRIDO CIRCULAR 1/8",
+            reason = "Tras varios intentos sin progreso, exploro un círculo alrededor del caldero para buscar contacto real."
+        )
     }
 
     @Synchronized
@@ -392,6 +498,7 @@ class ClimbingPlanner {
         Phase.PULL -> "CARGAR APOYO"
         Phase.RELEASE -> "EMPUJAR / TIRAR"
         Phase.OBSERVE -> "OBSERVAR AVANCE"
+        Phase.RECOVERY_SWEEP -> "BARRIDO CIRCULAR"
     }
 
     @Synchronized
