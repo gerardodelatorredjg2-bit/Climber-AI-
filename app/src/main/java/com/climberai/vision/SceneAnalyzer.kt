@@ -230,6 +230,7 @@ object SceneAnalyzer {
             fallDetected = fallDetected,
             playerDetected = playerDetected,
             hasPreviousPlayerPosition = oldY != null,
+            playerConfidence = playerConfidence,
             verticalDelta = dy,
             millisSinceLastReward = now - lastRewardAt
         )
