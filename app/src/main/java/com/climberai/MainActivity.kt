@@ -15,7 +15,6 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -103,26 +102,6 @@ class MainActivity : Activity() {
             setPadding(0, dp(3), 0, 0)
         }, matchWrap())
         page.addView(hero, matchWrap())
-
-        val isVideoMode = SessionState.prefs(this).getString(SessionState.CONTROL_MODE, "ai") == SessionState.VIDEO_MODE
-        val tabs = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(12), 0, dp(4))
-        }
-        tabs.addView(modeTab("IA", !isVideoMode) {
-            SessionState.prefs(this).edit()
-                .putString(SessionState.CONTROL_MODE, "ai")
-                .putBoolean(SessionState.VIDEO_PLAYBACK_READY, false)
-                .putBoolean(SessionState.VIDEO_PLAYBACK_PENDING, false)
-                .putBoolean(SessionState.VIDEO_PLAYBACK_ACTIVE, false)
-                .apply()
-            ClimberCaptureService.stopVideoPlayback(this)
-            buildScreen()
-        }, LinearLayout.LayoutParams(0, dp(46), 1f))
-        tabs.addView(modeTab("REPETIDOR", isVideoMode) {
-            startActivity(Intent(this, com.climberai.playback.PlaybackActivity::class.java))
-        }, LinearLayout.LayoutParams(0, dp(46), 1f))
-        page.addView(tabs, matchWrap())
 
         addSectionHeader(page, "CENTRO DE CONTROL", "Estado de permisos, juego y gestos")
         statusView = label("Comprobando estado…", 13f, text, false).apply {
@@ -235,23 +214,11 @@ class MainActivity : Activity() {
         }
 
         page.addView(label(
-            "La versión 0.3.3 inicia una memoria limpia porque las versiones anteriores podían entrenar con decisiones cuyos gestos no se habían enviado. La memoria antigua no se borra, pero no se reutiliza. El detector sigue usando heurísticas visuales, no un modelo de visión entrenado; mantén el teléfono vigilado mientras prueba movimientos.",
+            "El controlador nuevo busca apoyos físicos, coloca el martillo y comprueba si el caldero gana altura antes de probar otra maniobra. No debe girar al azar ni tocar si no encuentra un apoyo fiable. La detección visual sigue siendo heurística y necesita validación en el juego real.",
             11f, muted, false
         ).apply { setPadding(dp(3), dp(20), dp(3), 0); setLineSpacing(dp(3).toFloat(), 1.0f) }, matchWrap())
 
         setContentView(scroll)
-    }
-
-    private fun modeTab(title: String, selected: Boolean, action: () -> Unit): Button {
-        return Button(this).apply {
-            text = title
-            isAllCaps = false
-            textSize = 12f
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            setTextColor(if (selected) bg else this@MainActivity.text)
-            background = rounded(if (selected) accent else panel, if (selected) accent else 0xFF263747.toInt(), 14)
-            setOnClickListener { action() }
-        }
     }
 
     private fun addSectionHeader(parent: LinearLayout, title: String, subtitle: String) {
