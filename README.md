@@ -8,8 +8,9 @@ Climber AI is an Android prototype exploring on-device visual learning for **Get
 - AccessibilityService gesture control, gated by the exact target-game package.
 - Foreground-package tracking now records the first game-detection event and sends gestures on Android's main thread.
 - Gesture diagnostics report whether Android accepted, completed, cancelled or blocked a touch.
-- Scene analysis is rate-limited to one decision every 500 ms (up to 2 analysed frames per second).
-- Touch injection is clamped to the right half of the display (50–95% of screen width); support planning ignores left-half targets.
+- Scene analysis is rate-limited to one decision every 250 ms (up to 4 analysed frames per second, depending on device performance).
+- Touch injection and support planning use the full display, from left to right.
+- After 6 seconds without detected movement, the planner starts a held expanding spiral around the cauldron; it releases when progress is detected or after a 10-second limit, then verifies the result across later frames.
 - Spatial-temporal visual encoder: 12x8 coarse luminance plus 16x12 luminance, frame difference, horizontal/vertical gradients, and red-green/blue-green chroma cues.
 - Low-cost scene heuristics estimate a warm-coloured player region, a radial hammer-like edge, horizontal platform/support edges, cliff risk, vertical falls, and a rough front/behind relationship between hammer direction and player motion.
 - Automatic rewards are limited to high-confidence estimated upward movement, stable support, and probable falls.
