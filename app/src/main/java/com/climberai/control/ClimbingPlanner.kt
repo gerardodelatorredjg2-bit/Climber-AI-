@@ -59,6 +59,10 @@ class ClimbingPlanner {
     private var attemptStartedAt = 0L
     private var heightAtAttempt = 0f
     private var playerYAtAttempt = 0f
+    private var playerXAtAttempt = 0f
+    private var torqueDirection = -1f
+    private var lastCursorX = 0f
+    private var lastCursorY = 0f
     private var lastAnchorX = -1f
     private var lastAnchorY = -1f
     private var lastAnchorAt = 0L
@@ -81,6 +85,10 @@ class ClimbingPlanner {
         attemptStartedAt = 0L
         heightAtAttempt = 0f
         playerYAtAttempt = 0f
+        playerXAtAttempt = 0f
+        torqueDirection = -1f
+        lastCursorX = 0f
+        lastCursorY = 0f
         lastAnchorX = -1f
         lastAnchorY = -1f
         lastAnchorAt = 0L
@@ -151,6 +159,7 @@ class ClimbingPlanner {
                 anchor = candidate
                 heightAtAttempt = observation.relativeHeight
                 playerYAtAttempt = observation.playerY
+                playerXAtAttempt = observation.playerX
                 attemptStartedAt = now
                 attempts++
                 phase = Phase.PRESS
@@ -180,15 +189,16 @@ class ClimbingPlanner {
                     return null
                 }
                 phase = Phase.PULL
-                lastStatus = "Contacto alcanzado · cargando el apoyo."
+                lastCursorX = point.x
+                lastCursorY = point.y
+                lastStatus = "Contacto alcanzado · estabilizando el martillo."
                 return PlannedTouch(
                     point.x, point.y,
-                    point.x,
-                    (point.y + 0.035f).coerceAtMost(0.90f),
-                    durationMs = 360L,
+                    point.x, point.y,
+                    durationMs = 180L,
                     keepTouch = true,
                     phase = "CARGAR APOYO",
-                    reason = "Presión breve sobre el punto de contacto."
+                    reason = "Mantengo el punto de contacto antes de aplicar torque."
                 )
             }
 
@@ -198,16 +208,22 @@ class ClimbingPlanner {
                     return null
                 }
                 phase = Phase.RELEASE
-                lastStatus = "Tracción controlada · preparar liberación."
+                val rx = (point.x - playerXAtAttempt) * 1.45f
+                val ry = point.y - playerYAtAttempt
+                val radius = kotlin.math.hypot(rx, ry).coerceAtLeast(0.06f)
+                val arc = (0.075f / radius).coerceIn(0.30f, 0.90f)
+                val tangentX = (ry / radius) * arc * torqueDirection / 1.45f
+                val tangentY = -(rx / radius) * arc * torqueDirection
+                lastCursorX = (point.x + tangentX).coerceIn(0.05f, 0.95f)
+                lastCursorY = (point.y + tangentY).coerceIn(0.16f, 0.92f)
+                lastStatus = "Torque tangencial ${if (torqueDirection < 0f) "A" else "B"} · tracción alrededor del caldero."
                 return PlannedTouch(
-                    point.x,
-                    (point.y + 0.035f).coerceAtMost(0.90f),
-                    point.x,
-                    (point.y + 0.065f).coerceAtMost(0.92f),
+                    point.x, point.y,
+                    lastCursorX, lastCursorY,
                     durationMs = 420L,
                     keepTouch = true,
                     phase = "EMPUJAR / TIRAR",
-                    reason = "Tracción corta para mover el caldero sin barrer toda la pantalla."
+                    reason = "Muevo el martillo en un arco corto alrededor del punto de apoyo."
                 )
             }
 
@@ -219,14 +235,12 @@ class ClimbingPlanner {
                 phase = Phase.OBSERVE
                 lastStatus = "Soltando el martillo y esperando la respuesta física."
                 return PlannedTouch(
-                    point.x,
-                    (point.y + 0.065f).coerceAtMost(0.92f),
-                    point.x,
-                    (point.y + 0.065f).coerceAtMost(0.92f),
+                    lastCursorX, lastCursorY,
+                    lastCursorX, lastCursorY,
                     durationMs = 70L,
                     keepTouch = false,
                     phase = "SOLTAR Y OBSERVAR",
-                    reason = "Suelto el toque para medir altura y estabilidad."
+                    reason = "Suelto el toque en el punto final del arco para medir altura y estabilidad."
                 )
             }
 
@@ -256,7 +270,8 @@ class ClimbingPlanner {
                 } else {
                     failedAttempts++
                     preferredSide *= -1f
-                    lastStatus = "Sin progreso útil · cambiaré de apoyo/dirección · ${outcome.label}."
+                    torqueDirection *= -1f
+                    lastStatus = "Sin progreso útil · cambiaré de apoyo y sentido de giro · ${outcome.label}."
                 }
 
                 if (observation.relativeHeight > bestRelativeHeight) {
@@ -276,6 +291,7 @@ class ClimbingPlanner {
         lastStatus = "Gesto no enviado: $reason. No se puntúa como fallo del juego; buscaré otro apoyo."
         failedAttempts++
         preferredSide *= -1f
+        torqueDirection *= -1f
     }
 
     @Synchronized
