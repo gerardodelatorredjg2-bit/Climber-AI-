@@ -33,7 +33,7 @@ class ClimbingPlannerTest {
             0L
         )
         assertNull(plan)
-        assertTrue(planner.status().contains("No encuentro"))
+        assertTrue(planner.status().contains("alcanzable"))
     }
 
     @Test fun missingHammerHeadMeansNoTouch() {
