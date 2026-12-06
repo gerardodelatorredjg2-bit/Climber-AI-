@@ -76,6 +76,7 @@ class ClimbingPlanner {
     private var bestRelativeHeight = Float.NEGATIVE_INFINITY
     private var fallCooldownUntil = 0L
     private val attemptedAnchors = HashMap<Long, Long>()
+    private val supportKindBias = HashMap<String, Float>()
     private var lastStatus = "Buscando personaje y terreno."
 
     @Synchronized
@@ -123,6 +124,7 @@ class ClimbingPlanner {
                         stagnationStreak = failedAttempts
                     )
                 )
+                anchor?.let { supportKindBias[it.kind] = ((supportKindBias[it.kind] ?: 0f) - 0.12f).coerceIn(-0.5f, 0.5f) }
                 failedAttempts++
                 anchor?.let { attemptedAnchors[anchorKey(it)] = now }
                 anchor = null
@@ -252,26 +254,45 @@ class ClimbingPlanner {
 
                 val heightGain = observation.relativeHeight - heightAtAttempt
                 val screenRise = playerYAtAttempt - observation.playerY
+                val horizontalShift = observation.playerX - playerXAtAttempt
                 val outcome = ClimbRewardPolicy.evaluate(
                     fallDetected = false,
                     playerConfidence = observation.playerConfidence,
                     relativeHeightGain = heightGain,
                     screenRise = screenRise,
-                    stagnationStreak = failedAttempts
+                    stagnationStreak = failedAttempts,
+                    horizontalShift = horizontalShift
                 )
                 applyOutcome(outcome)
+                val movedAnchor = anchor
+                if (movedAnchor != null) {
+                    val adjustment = when {
+                        outcome.progress -> 0.10f
+                        outcome.reposition -> 0.025f
+                        else -> -0.12f
+                    }
+                    supportKindBias[movedAnchor.kind] =
+                        ((supportKindBias[movedAnchor.kind] ?: 0f) + adjustment).coerceIn(-0.5f, 0.5f)
+                }
 
-                if (outcome.progress) {
-                    successfulMoves++
-                    failedAttempts = 0
-                    val movedAnchor = anchor
-                    preferredSide = if (movedAnchor != null && observation.playerX >= movedAnchor.x) -1f else 1f
-                    lastStatus = "Avance confirmado · altura +${"%.3f".format(outcome.measuredGain)} · ${outcome.label}."
-                } else {
-                    failedAttempts++
-                    preferredSide *= -1f
-                    torqueDirection *= -1f
-                    lastStatus = "Sin progreso útil · cambiaré de apoyo y sentido de giro · ${outcome.label}."
+                when {
+                    outcome.progress -> {
+                        successfulMoves++
+                        failedAttempts = 0
+                        preferredSide = if (movedAnchor != null && observation.playerX >= movedAnchor.x) -1f else 1f
+                        lastStatus = "Avance confirmado · altura +${"%.3f".format(outcome.measuredGain)} · ${outcome.label}."
+                    }
+                    outcome.reposition -> {
+                        failedAttempts = (failedAttempts - 1).coerceAtLeast(0)
+                        preferredSide = if (horizontalShift >= 0f) -1f else 1f
+                        lastStatus = "Recolocación útil · buscaré un apoyo desde el otro lado · ${outcome.label}."
+                    }
+                    else -> {
+                        failedAttempts++
+                        preferredSide *= -1f
+                        torqueDirection *= -1f
+                        lastStatus = "Sin progreso útil · cambiaré de apoyo y sentido de giro · ${outcome.label}."
+                    }
                 }
 
                 if (observation.relativeHeight > bestRelativeHeight) {
@@ -332,6 +353,8 @@ class ClimbingPlanner {
         val px = observation.playerX
         val py = observation.playerY
         pruneAttemptedAnchors(now)
+        val levelReach = (ClimbRewardPolicy.levelForScore(totalScore) - 1).coerceAtLeast(0) * 0.008f
+        val maxReach = (0.34f + levelReach).coerceAtMost(0.38f)
         val candidates = observation.supports
             .asSequence()
             .filter { it.confidence >= 0.34f }
@@ -340,7 +363,7 @@ class ClimbingPlanner {
                 val dx = (point.x - px) * 1.45f
                 val dy = point.y - py
                 val distance = hypot(dx, dy)
-                if (distance !in 0.055f..0.34f) return@mapNotNull null
+                if (distance < 0.055f || distance > maxReach) return@mapNotNull null
 
                 val side = if (point.x >= px) 1f else -1f
                 val attemptedAt = attemptedAnchors[anchorKey(point)] ?: 0L
@@ -348,6 +371,7 @@ class ClimbingPlanner {
 
                 var score = distance
                 score -= point.confidence * 0.045f
+                score -= (supportKindBias[point.kind] ?: 0f) * 0.07f
                 if (dy < -0.025f) score -= 0.035f
                 if (dy > 0.015f && dy < 0.14f) score -= 0.045f
                 if (side == preferredSide) score -= 0.025f else score += 0.012f
