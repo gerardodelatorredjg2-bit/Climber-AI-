@@ -266,15 +266,21 @@ class MainActivity : Activity() {
         val target = SessionState.target(this)
         val stats = TinyAgent.stats(this)
         val gestures = prefs.getInt(SessionState.GESTURE_COUNT, 0)
+        val completedGestures = prefs.getInt(SessionState.COMPLETED_GESTURES, 0)
+        val cancelledGestures = prefs.getInt(SessionState.CANCELLED_GESTURES, 0)
         val lastGesture = prefs.getString(SessionState.LAST_GESTURE_RESULT, "todavía ninguno")
+        val lastGestureCoords = prefs.getString(SessionState.LAST_GESTURE_COORDS, "todavía ninguno")
         statusView.text = buildString {
             append("SESIÓN  ·  ").append(prefs.getString(SessionState.STATUS, "Lista")).append("\n")
             append("Accesibilidad  ·  ").append(if (isAccessibilityEnabled()) "ACTIVA" else "FALTA ACTIVAR").append("\n")
             append("Captura de pantalla  ·  ").append(if (SessionState.isCaptureActive(this@MainActivity)) "ACTIVA" else "INACTIVA").append("\n")
             append("Juego detectado  ·  ").append(pending ?: target ?: "todavía no").append("\n")
             append("Aprendizaje  ·  ").append(if (SessionState.isLearning(this@MainActivity)) "EN MARCHA" else "PAUSADO").append("\n")
-            append("Gestos enviados  ·  ").append(gestures).append("\n")
-            append("Último gesto  ·  ").append(lastGesture)
+            append("Gestos aceptados por Android  ·  ").append(gestures).append("\n")
+            append("Gestos completados por Android  ·  ").append(completedGestures).append("\n")
+            append("Gestos cancelados  ·  ").append(cancelledGestures).append("\n")
+            append("Último recorrido táctil  ·  ").append(lastGestureCoords).append("\n")
+            append("Último resultado  ·  ").append(lastGesture)
         }
         visionView.text = buildString {
             append(prefs.getString(SessionState.SCENE_STATUS, "Aún no hay análisis de escena.")).append("\n\n")
