@@ -3,6 +3,8 @@ package com.climberai.control
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import com.climberai.SessionState
 import com.climberai.capture.ClimberCaptureService
@@ -27,10 +29,14 @@ class ClimberAccessibilityService : AccessibilityService() {
     }
 
     @Volatile private var lastObservedPackage: String? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeService = this
+        SessionState.prefs(this).edit()
+            .putString(SessionState.STATUS, "Control táctil conectado")
+            .apply()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -39,11 +45,19 @@ class ClimberAccessibilityService : AccessibilityService() {
         val awaiting = prefs.getBoolean(SessionState.AWAITING_TARGET, false)
         val locked = prefs.getBoolean(SessionState.LOCKED, false)
 
+        // Keep the foreground package current, including the first event that detects the game.
+        if (packageName == EXPECTED_GAME_PACKAGE) {
+            lastObservedPackage = packageName
+        } else if (packageName == "com.android.systemui" && locked) {
+            lastObservedPackage = packageName
+        }
+
         if (awaiting) {
-            // Only accept the known Google Play package; all other apps are ignored.
             if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
             if (packageName != EXPECTED_GAME_PACKAGE) return
 
+            // Critical: record the game as foreground before returning to the notification flow.
+            lastObservedPackage = packageName
             prefs.edit()
                 .putBoolean(SessionState.AWAITING_TARGET, false)
                 .putString(SessionState.PENDING_PACKAGE, packageName)
@@ -63,7 +77,7 @@ class ClimberAccessibilityService : AccessibilityService() {
             lastObservedPackage = packageName
             return
         }
-        // System UI is allowed only for notification actions; gestures are disabled there.
+        // Android's notification shade is allowed, but it is never a valid gesture target.
         if (packageName == "com.android.systemui") {
             lastObservedPackage = packageName
             return
@@ -100,15 +114,18 @@ class ClimberAccessibilityService : AccessibilityService() {
             !prefs.getBoolean(SessionState.LEARNING, false) ||
             target != EXPECTED_GAME_PACKAGE ||
             lastObservedPackage != target
-        ) return false
+        ) {
+            prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "bloqueado: el juego no está en primer plano").apply()
+            return false
+        }
 
         val direction = ACTION_DIRECTIONS[action]
         val metrics = resources.displayMetrics
         val startX = metrics.widthPixels * 0.50f
         val startY = metrics.heightPixels * 0.68f
-        val endX = (startX + direction.first * metrics.widthPixels * 0.20f)
+        val endX = (startX + direction.first * metrics.widthPixels * 0.22f)
             .coerceIn(2f, metrics.widthPixels - 2f)
-        val endY = (startY + direction.second * metrics.heightPixels * 0.20f)
+        val endY = (startY + direction.second * metrics.heightPixels * 0.22f)
             .coerceIn(2f, metrics.heightPixels - 2f)
 
         val path = Path().apply {
@@ -116,12 +133,61 @@ class ClimberAccessibilityService : AccessibilityService() {
             lineTo(endX, endY)
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 280))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 520))
             .build()
-        return dispatchGesture(gesture, null, null)
+
+        // Accessibility gestures are dispatched on the main thread even though vision runs on a worker.
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { dispatchOnMain(gesture, action) }
+            return true
+        }
+        return dispatchOnMain(gesture, action)
     }
 
-    override fun onInterrupt() = Unit
+    private fun dispatchOnMain(gesture: GestureDescription, action: Int): Boolean {
+        val prefs = SessionState.prefs(this)
+        if (!isTargetForeground() || !SessionState.isLearning(this)) {
+            prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "cancelado: el juego dejó de estar activo").apply()
+            return false
+        }
+
+        val accepted = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    prefs.edit()
+                        .putString(SessionState.LAST_GESTURE_RESULT, "completado · acción $action")
+                        .putLong(SessionState.LAST_GESTURE_AT, System.currentTimeMillis())
+                        .apply()
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    prefs.edit()
+                        .putString(SessionState.LAST_GESTURE_RESULT, "cancelado por Android · acción $action")
+                        .putLong(SessionState.LAST_GESTURE_AT, System.currentTimeMillis())
+                        .apply()
+                }
+            },
+            mainHandler
+        )
+        if (accepted) {
+            val count = prefs.getInt(SessionState.GESTURE_COUNT, 0) + 1
+            prefs.edit()
+                .putInt(SessionState.GESTURE_COUNT, count)
+                .putString(SessionState.LAST_GESTURE_RESULT, "enviado · acción $action")
+                .putLong(SessionState.LAST_GESTURE_AT, System.currentTimeMillis())
+                .apply()
+        } else {
+            prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "Android rechazó el gesto").apply()
+        }
+        return accepted
+    }
+
+    override fun onInterrupt() {
+        SessionState.prefs(this).edit()
+            .putString(SessionState.LAST_GESTURE_RESULT, "servicio de accesibilidad interrumpido")
+            .apply()
+    }
 
     override fun onDestroy() {
         if (activeService === this) activeService = null
