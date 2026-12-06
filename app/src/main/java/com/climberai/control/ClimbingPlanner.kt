@@ -1,5 +1,6 @@
 package com.climberai.control
 
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -56,7 +57,13 @@ data class ClimbingStats(
  * releases, then scores only the measured result. Repeated failed anchors are cooled down.
  */
 class ClimbingPlanner {
-    private enum class Phase { SEEK_SUPPORT, PRESS, PULL, RELEASE, OBSERVE, RECOVERY_SWEEP }
+    private enum class Phase { SEEK_SUPPORT, PRESS, PULL, RELEASE, OBSERVE, STAGNANT_SWIRL }
+
+    companion object {
+        const val STALL_TRIGGER_MS = 6_000L
+        const val SWIRL_MAX_DURATION_MS = 10_000L
+        const val SWIRL_STEP_DURATION_MS = 130L
+    }
 
     private var phase = Phase.SEEK_SUPPORT
     private var anchor: TerrainSupport? = null
@@ -94,6 +101,23 @@ class ClimbingPlanner {
     private val attemptedAnchors = HashMap<Long, Long>()
     private val supportKindBias = HashMap<String, Float>()
     private var lastStatus = "Buscando personaje y terreno."
+    private var lastProgressAt: Long? = null
+    private var watchdogHeight: Float? = null
+    private var watchdogPlayerX: Float? = null
+    private var watchdogPlayerY: Float? = null
+    private var swirlStartedAt = 0L
+    private var swirlStep = 0
+    private var swirlCenterX = 0f
+    private var swirlCenterY = 0f
+    private var swirlBaseHeight = 0f
+    private var swirlBasePlayerX = 0f
+    private var swirlBasePlayerY = 0f
+    private var swirlAngle = 0.0
+    private var swirlDirection = 1.0
+    private var swirlLastX = 0f
+    private var swirlLastY = 0f
+    private var swirlProgressFrames = 0
+    private var swirlCooldownUntil = 0L
 
     @Synchronized
     fun reset() {
@@ -129,6 +153,14 @@ class ClimbingPlanner {
         fallCooldownUntil = 0L
         attemptedAnchors.clear()
         lastStatus = "Buscando personaje y terreno."
+        lastProgressAt = null
+        watchdogHeight = null
+        watchdogPlayerX = null
+        watchdogPlayerY = null
+        swirlStartedAt = 0L
+        swirlStep = 0
+        swirlProgressFrames = 0
+        swirlCooldownUntil = 0L
         // totalScore intentionally survives resets within the same app process.
     }
 
@@ -201,9 +233,19 @@ class ClimbingPlanner {
             lastStatus = "No hay detección fiable del caldero/personaje; no envío toques."
             return null
         }
+
+        updateProgressWatchdog(observation, now)
+
         if (!observation.hammerDetected) {
             lastStatus = "No se distingue la cabeza del martillo; detengo los toques para no adivinar coordenadas."
             return null
+        }
+
+        if (phase != Phase.STAGNANT_SWIRL && phase != Phase.OBSERVE &&
+            now >= swirlCooldownUntil &&
+            lastProgressAt?.let { now - it >= STALL_TRIGGER_MS } == true
+        ) {
+            return beginStagnantSwirl(observation, now)
         }
 
         when (phase) {
@@ -233,15 +275,15 @@ class ClimbingPlanner {
                 attemptedAnchors[anchorKey(candidate)] = now
                 pruneAttemptedAnchors(now)
 
-                val startX = TouchRegion.clampNormalizedX(if (observation.hammerDetected) observation.hammerX else
-                    (observation.playerX + 0.10f))
+                val startX = (if (observation.hammerDetected) observation.hammerX else
+                    (observation.playerX + 0.10f)).coerceIn(0.04f, 0.96f)
                 val startY = if (observation.hammerDetected) observation.hammerY else
                     (observation.playerY + 0.08f).coerceIn(0.05f, 0.90f)
 
                 lastStatus = "Objetivo ${candidate.kind} · confianza ${(candidate.confidence * 100).toInt()}% · x=${(candidate.x * 100).toInt()} y=${(candidate.y * 100).toInt()}."
                 return PlannedTouch(
                     startX, startY, candidate.x, candidate.y,
-                    durationMs = 420L, keepTouch = true,
+                    durationMs = 180L, keepTouch = true,
                     phase = "COLOCAR MARTILLO",
                     reason = lastStatus
                 )
@@ -258,7 +300,7 @@ class ClimbingPlanner {
                     lastStatus = "El martillo aún no ha llegado al apoyo · corrigiendo contacto ${contactRetries}/2."
                     return PlannedTouch(
                         observation.hammerX, observation.hammerY, point.x, point.y,
-                        durationMs = 520L, keepTouch = true,
+                        durationMs = 190L, keepTouch = true,
                         phase = "CORREGIR CONTACTO",
                         reason = "No simulo un agarre: vuelvo a llevar la punta detectada al punto elegido."
                     )
@@ -285,7 +327,7 @@ class ClimbingPlanner {
                 return PlannedTouch(
                     point.x, point.y,
                     point.x, point.y,
-                    durationMs = 180L,
+                    durationMs = 90L,
                     keepTouch = true,
                     phase = "CARGAR APOYO",
                     reason = "Mantengo el punto de contacto antes de aplicar torque."
@@ -305,13 +347,13 @@ class ClimbingPlanner {
                 val arcDistance = (0.045f + (level - 1) * 0.002f).coerceAtMost(0.055f)
                 val tangentX = (ry / radius) * arcDistance * torqueDirection / 1.45f
                 val tangentY = -(rx / radius) * arcDistance * torqueDirection
-                lastCursorX = TouchRegion.clampNormalizedX(point.x + tangentX)
+                lastCursorX = (point.x + tangentX).coerceIn(0.05f, 0.95f)
                 lastCursorY = (point.y + tangentY).coerceIn(0.16f, 0.92f)
                 lastStatus = "Torque tangencial ${if (torqueDirection < 0f) "A" else "B"} · tracción alrededor del caldero."
                 return PlannedTouch(
                     point.x, point.y,
                     lastCursorX, lastCursorY,
-                    durationMs = 420L,
+                    durationMs = 180L,
                     keepTouch = true,
                     phase = "EMPUJAR / TIRAR",
                     reason = "Muevo el martillo en un arco corto alrededor del punto de apoyo."
@@ -328,7 +370,7 @@ class ClimbingPlanner {
                 return PlannedTouch(
                     lastCursorX, lastCursorY,
                     lastCursorX, lastCursorY,
-                    durationMs = 70L,
+                    durationMs = 60L,
                     keepTouch = false,
                     phase = "SOLTAR Y OBSERVAR",
                     reason = "Suelto el toque en el punto final del arco para medir altura y estabilidad."
