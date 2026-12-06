@@ -36,6 +36,7 @@ object SessionState {
     const val CLIMB_LAST_SCORE = "climb_last_score"
     const val CLIMB_LAST_SCORE_LABEL = "climb_last_score_label"
     const val CLIMB_LEVEL = "climb_level"
+    const val CLIMB_BEST_HEIGHT = "climb_best_height"
     const val CLIMB_SUPPORT_BIAS = "climb_support_bias"
     const val CLIMB_GESTURE_FAILED = "climb_gesture_failed"
     // GESTURE_COUNT counts gestures accepted by Android, not player movement.
