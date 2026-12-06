@@ -352,7 +352,7 @@ class MainActivity : Activity() {
                 ?: throw IllegalStateException("No se pudo abrir el archivo de destino.")
             toast("Copia JSON exportada correctamente.")
         } catch (error: Exception) {
-            toast("Error al exportar: \${error.message}")
+            toast("Error al exportar: ${error.message}")
         }
     }
 
@@ -363,7 +363,7 @@ class MainActivity : Activity() {
             TinyAgent.importBackup(this, json)
             toast("Cerebro y experiencias restaurados.")
         } catch (error: Exception) {
-            toast("No se importó la copia: \${error.message}")
+            toast("No se importó la copia: ${error.message}")
         }
     }
 
