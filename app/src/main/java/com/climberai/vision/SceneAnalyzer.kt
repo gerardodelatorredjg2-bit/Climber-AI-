@@ -361,7 +361,7 @@ object SceneAnalyzer {
                 val dx = (x.toFloat() / (width - 1) - pivotX) * 1.45f
                 val dy = y.toFloat() / (height - 1) - pivotY
                 val distance = hypot(dx, dy)
-                if (distance !in 0.055f..0.34f) continue
+                if (distance < 0.055f || distance > 0.38f) continue
 
                 val above = solid[(y - 1) * width + x]
                 val below = solid[(y + 1) * width + x]
