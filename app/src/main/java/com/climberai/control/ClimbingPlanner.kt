@@ -34,7 +34,23 @@ data class PlannedTouch(
     val reason: String
 )
 
-/** Deterministic contact-seeking controller; it never samples random directions. */
+data class ClimbingStats(
+    val attempts: Int,
+    val successfulMoves: Int,
+    val failedAttempts: Int,
+    val totalScore: Float,
+    val lastScoreChange: Float,
+    val lastScoreLabel: String,
+    val bestRelativeHeight: Float,
+    val level: Int,
+    val pointsToNextLevel: Float
+)
+
+/**
+ * Deterministic visual-servo controller.
+ * It chooses a reachable contact, holds the hammer through a short press/pull cycle,
+ * releases, then scores only the measured result. Repeated failed anchors are cooled down.
+ */
 class ClimbingPlanner {
     private enum class Phase { SEEK_SUPPORT, PRESS, PULL, RELEASE, OBSERVE }
 
@@ -42,6 +58,7 @@ class ClimbingPlanner {
     private var anchor: TerrainSupport? = null
     private var attemptStartedAt = 0L
     private var heightAtAttempt = 0f
+    private var playerYAtAttempt = 0f
     private var lastAnchorX = -1f
     private var lastAnchorY = -1f
     private var lastAnchorAt = 0L
@@ -49,6 +66,12 @@ class ClimbingPlanner {
     private var failedAttempts = 0
     private var successfulMoves = 0
     private var attempts = 0
+    private var totalScore = 0f
+    private var lastScoreChange = 0f
+    private var lastScoreLabel = "Sin maniobras puntuadas todavía."
+    private var bestRelativeHeight = Float.NEGATIVE_INFINITY
+    private var fallCooldownUntil = 0L
+    private val attemptedAnchors = HashMap<Long, Long>()
     private var lastStatus = "Buscando personaje y terreno."
 
     @Synchronized
@@ -57,6 +80,7 @@ class ClimbingPlanner {
         anchor = null
         attemptStartedAt = 0L
         heightAtAttempt = 0f
+        playerYAtAttempt = 0f
         lastAnchorX = -1f
         lastAnchorY = -1f
         lastAnchorAt = 0L
@@ -64,41 +88,84 @@ class ClimbingPlanner {
         failedAttempts = 0
         successfulMoves = 0
         attempts = 0
+        lastScoreChange = 0f
+        lastScoreLabel = "Esperando la primera maniobra."
+        bestRelativeHeight = Float.NEGATIVE_INFINITY
+        fallCooldownUntil = 0L
+        attemptedAnchors.clear()
         lastStatus = "Buscando personaje y terreno."
+        // totalScore intentionally survives resets within the same app process.
+    }
+
+    @Synchronized
+    fun restoreTotalScore(score: Float) {
+        if (score.isFinite()) totalScore = score.coerceIn(-10_000f, 100_000f)
     }
 
     @Synchronized
     fun next(observation: ClimbObservation, now: Long): PlannedTouch? {
-        if (!observation.playerDetected || observation.playerConfidence < 0.20f) {
+        if (observation.fallDetected) {
+            if (phase != Phase.SEEK_SUPPORT) {
+                applyOutcome(
+                    ClimbRewardPolicy.evaluate(
+                        fallDetected = true,
+                        playerConfidence = observation.playerConfidence,
+                        relativeHeightGain = 0f,
+                        screenRise = 0f,
+                        stagnationStreak = failedAttempts
+                    )
+                )
+                failedAttempts++
+                anchor?.let { attemptedAnchors[anchorKey(it)] = now }
+                anchor = null
+                phase = Phase.SEEK_SUPPORT
+                fallCooldownUntil = now + 1_400L
+                preferredSide *= -1f
+            }
+            lastStatus = "Caída detectada · recuperando equilibrio antes de buscar otro apoyo. ${lastScoreLabel}"
+            return null
+        }
+
+        if (now < fallCooldownUntil) {
+            lastStatus = "Recuperación tras caída · esperando estabilidad."
+            return null
+        }
+
+        if (!observation.playerDetected || observation.playerConfidence < 0.30f) {
             lastStatus = "No hay detección fiable del caldero/personaje; no envío toques."
             return null
         }
 
         when (phase) {
             Phase.SEEK_SUPPORT -> {
-                val pivotX = observation.playerX
-                val pivotY = observation.playerY
                 val candidate = chooseSupport(observation, now)
                 if (candidate == null) {
-                    lastStatus = "No encuentro suelo, roca o rama alcanzable alrededor del caldero."
+                    lastStatus = if (observation.supports.isEmpty()) {
+                        "No se detectan superficies sólidas alrededor del caldero. No tocaré a ciegas."
+                    } else {
+                        "Hay terreno, pero ningún borde parece alcanzable sin forzar el martillo."
+                    }
                     return null
                 }
 
                 anchor = candidate
                 heightAtAttempt = observation.relativeHeight
+                playerYAtAttempt = observation.playerY
                 attemptStartedAt = now
                 attempts++
                 phase = Phase.PRESS
                 lastAnchorX = candidate.x
                 lastAnchorY = candidate.y
                 lastAnchorAt = now
+                attemptedAnchors[anchorKey(candidate)] = now
+                pruneAttemptedAnchors(now)
 
                 val startX = if (observation.hammerDetected) observation.hammerX else
-                    (pivotX + 0.10f).coerceIn(0.05f, 0.95f)
+                    (observation.playerX + 0.10f).coerceIn(0.05f, 0.95f)
                 val startY = if (observation.hammerDetected) observation.hammerY else
-                    (pivotY + 0.08f).coerceIn(0.05f, 0.90f)
+                    (observation.playerY + 0.08f).coerceIn(0.05f, 0.90f)
 
-                lastStatus = "Buscando apoyo: ${candidate.kind} · x=${(candidate.x * 100).toInt()}% y=${(candidate.y * 100).toInt()}%."
+                lastStatus = "Objetivo ${candidate.kind} · confianza ${(candidate.confidence * 100).toInt()}% · x=${(candidate.x * 100).toInt()} y=${(candidate.y * 100).toInt()}."
                 return PlannedTouch(
                     startX, startY, candidate.x, candidate.y,
                     durationMs = 420L, keepTouch = true,
@@ -113,7 +180,7 @@ class ClimbingPlanner {
                     return null
                 }
                 phase = Phase.PULL
-                lastStatus = "Contacto buscado · cargando el apoyo."
+                lastStatus = "Contacto alcanzado · cargando el apoyo."
                 return PlannedTouch(
                     point.x, point.y,
                     point.x,
@@ -121,7 +188,7 @@ class ClimbingPlanner {
                     durationMs = 360L,
                     keepTouch = true,
                     phase = "CARGAR APOYO",
-                    reason = "Muevo el cursor hacia abajo para presionar el apoyo."
+                    reason = "Presión breve sobre el punto de contacto."
                 )
             }
 
@@ -131,7 +198,7 @@ class ClimbingPlanner {
                     return null
                 }
                 phase = Phase.RELEASE
-                lastStatus = "Tracción corta sobre el apoyo."
+                lastStatus = "Tracción controlada · preparar liberación."
                 return PlannedTouch(
                     point.x,
                     (point.y + 0.035f).coerceAtMost(0.90f),
@@ -140,7 +207,7 @@ class ClimbingPlanner {
                     durationMs = 420L,
                     keepTouch = true,
                     phase = "EMPUJAR / TIRAR",
-                    reason = "Aplico una tracción corta; después comprobaré si el caldero subió."
+                    reason = "Tracción corta para mover el caldero sin barrer toda la pantalla."
                 )
             }
 
@@ -150,7 +217,7 @@ class ClimbingPlanner {
                     return null
                 }
                 phase = Phase.OBSERVE
-                lastStatus = "Soltando el martillo y midiendo el resultado."
+                lastStatus = "Soltando el martillo y esperando la respuesta física."
                 return PlannedTouch(
                     point.x,
                     (point.y + 0.065f).coerceAtMost(0.92f),
@@ -159,33 +226,41 @@ class ClimbingPlanner {
                     durationMs = 70L,
                     keepTouch = false,
                     phase = "SOLTAR Y OBSERVAR",
-                    reason = "Suelto el toque para medir el movimiento real."
+                    reason = "Suelto el toque para medir altura y estabilidad."
                 )
             }
 
             Phase.OBSERVE -> {
                 if (now - attemptStartedAt < 1_000L) {
-                    lastStatus = "Observando el caldero para medir si ganó altura."
+                    lastStatus = "Midiendo movimiento del caldero y cambio de altura relativa."
                     return null
                 }
 
                 val heightGain = observation.relativeHeight - heightAtAttempt
-                val screenRise = -observation.verticalDelta
-                if (!observation.fallDetected &&
-                    (heightGain >= 0.012f || screenRise >= 0.018f)
-                ) {
+                val screenRise = playerYAtAttempt - observation.playerY
+                val outcome = ClimbRewardPolicy.evaluate(
+                    fallDetected = false,
+                    playerConfidence = observation.playerConfidence,
+                    relativeHeightGain = heightGain,
+                    screenRise = screenRise,
+                    stagnationStreak = failedAttempts
+                )
+                applyOutcome(outcome)
+
+                if (outcome.progress) {
                     successfulMoves++
                     failedAttempts = 0
-                    lastStatus = "Avance detectado · ganancia relativa ${"%.3f".format(heightGain)}."
-                    preferredSide = if (observation.playerX >= (anchor?.x ?: observation.playerX)) -1f else 1f
+                    val movedAnchor = anchor
+                    preferredSide = if (movedAnchor != null && observation.playerX >= movedAnchor.x) -1f else 1f
+                    lastStatus = "Avance confirmado · altura +${"%.3f".format(outcome.measuredGain)} · ${outcome.label}."
                 } else {
                     failedAttempts++
                     preferredSide *= -1f
-                    lastStatus = if (observation.fallDetected) {
-                        "Caída detectada · cambiaré de apoyo y probaré una recuperación."
-                    } else {
-                        "Sin avance medible · descarto este apoyo y pruebo el otro lado."
-                    }
+                    lastStatus = "Sin progreso útil · cambiaré de apoyo/dirección · ${outcome.label}."
+                }
+
+                if (observation.relativeHeight > bestRelativeHeight) {
+                    bestRelativeHeight = observation.relativeHeight
                 }
                 anchor = null
                 phase = Phase.SEEK_SUPPORT
@@ -198,7 +273,7 @@ class ClimbingPlanner {
     fun onGestureRejected(reason: String) {
         anchor = null
         phase = Phase.SEEK_SUPPORT
-        lastStatus = "Gesto no enviado: $reason. Buscando otro apoyo."
+        lastStatus = "Gesto no enviado: $reason. No se puntúa como fallo del juego; buscaré otro apoyo."
         failedAttempts++
         preferredSide *= -1f
     }
@@ -216,14 +291,34 @@ class ClimbingPlanner {
     }
 
     @Synchronized
-    fun stats(): Triple<Int, Int, Int> = Triple(attempts, successfulMoves, failedAttempts)
+    fun stats(): ClimbingStats {
+        val level = ClimbRewardPolicy.levelForScore(totalScore)
+        return ClimbingStats(
+            attempts = attempts,
+            successfulMoves = successfulMoves,
+            failedAttempts = failedAttempts,
+            totalScore = totalScore,
+            lastScoreChange = lastScoreChange,
+            lastScoreLabel = lastScoreLabel,
+            bestRelativeHeight = if (bestRelativeHeight.isFinite()) bestRelativeHeight else 0f,
+            level = level,
+            pointsToNextLevel = ClimbRewardPolicy.pointsToNextLevel(totalScore)
+        )
+    }
+
+    private fun applyOutcome(outcome: ClimbReward) {
+        totalScore = (totalScore + outcome.points).coerceIn(-10_000f, 100_000f)
+        lastScoreChange = outcome.points
+        lastScoreLabel = outcome.label
+    }
 
     private fun chooseSupport(observation: ClimbObservation, now: Long): TerrainSupport? {
         val px = observation.playerX
         val py = observation.playerY
-        return observation.supports
+        pruneAttemptedAnchors(now)
+        val candidates = observation.supports
             .asSequence()
-            .filter { it.confidence >= 0.25f }
+            .filter { it.confidence >= 0.34f }
             .filter { it.x in 0.05f..0.95f && it.y in 0.18f..0.92f }
             .mapNotNull { point ->
                 val dx = (point.x - px) * 1.45f
@@ -231,18 +326,41 @@ class ClimbingPlanner {
                 val distance = hypot(dx, dy)
                 if (distance !in 0.055f..0.34f) return@mapNotNull null
 
-                var score = distance
-                if (dy < -0.025f) score -= 0.055f
-                if (dy > 0.015f && dy < 0.14f) score -= 0.035f
                 val side = if (point.x >= px) 1f else -1f
-                if (side == preferredSide) score -= 0.035f else score += 0.018f
-                if (point.kind == "wood") score -= 0.012f
+                val attemptedAt = attemptedAnchors[anchorKey(point)] ?: 0L
+                val recentlyTried = attemptedAt > 0L && now - attemptedAt < 12_000L
+
+                var score = distance
+                score -= point.confidence * 0.045f
+                if (dy < -0.025f) score -= 0.035f
+                if (dy > 0.015f && dy < 0.14f) score -= 0.045f
+                if (side == preferredSide) score -= 0.025f else score += 0.012f
+                when (point.kind) {
+                    "tree" -> score -= 0.035f
+                    "wood" -> score -= 0.020f
+                }
+                if (recentlyTried) score += 0.30f
                 if (now - lastAnchorAt < 3_500L &&
                     hypot((point.x - lastAnchorX) * 1.45f, point.y - lastAnchorY) < 0.045f
-                ) score += 0.22f
+                ) score += 0.20f
+
                 point to score
             }
-            .minByOrNull { it.second }
-            ?.first
+            .sortedBy { it.second }
+            .toList()
+        return candidates.firstOrNull()?.first
+    }
+
+    private fun anchorKey(point: TerrainSupport): Long {
+        val x = (point.x * 80f).toInt().coerceIn(0, 80)
+        val y = (point.y * 60f).toInt().coerceIn(0, 60)
+        return (x.toLong() shl 32) or y.toLong()
+    }
+
+    private fun pruneAttemptedAnchors(now: Long) {
+        val iterator = attemptedAnchors.entries.iterator()
+        while (iterator.hasNext()) {
+            if (now - iterator.next().value > 20_000L) iterator.remove()
+        }
     }
 }
