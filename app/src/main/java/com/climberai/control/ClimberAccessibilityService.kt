@@ -17,6 +17,8 @@ class ClimberAccessibilityService : AccessibilityService() {
             1f to 0f, -1f to 1f, 0f to 1f, 1f to 1f
         )
 
+        fun isGameForeground(): Boolean = activeService?.isTargetForeground() == true
+
         fun performLearnedAction(action: Int): Boolean {
             return activeService?.performActionInternal(action) ?: false
         }
@@ -44,7 +46,7 @@ class ClimberAccessibilityService : AccessibilityService() {
             prefs.edit()
                 .putBoolean(SessionState.AWAITING_TARGET, false)
                 .putString(SessionState.PENDING_PACKAGE, packageName)
-                .putString(SessionState.STATUS, "Paquete detectado: $packageName. Confírmalo en la notificación.")
+                .putString(SessionState.STATUS, "Detectado: $packageName. Confírmalo en la notificación.")
                 .apply()
             ClimberCaptureService.refreshNotification(this)
             return
@@ -56,8 +58,7 @@ class ClimberAccessibilityService : AccessibilityService() {
                 lastObservedPackage = packageName
                 return
             }
-            // Android's System UI is allowed only so reward/stop notification actions work.
-            // We deliberately don't dispatch gestures while System UI is in the foreground.
+            // System UI is allowed only for notification actions; gestures are disabled there.
             if (packageName == "com.android.systemui") {
                 lastObservedPackage = packageName
                 return
@@ -89,6 +90,13 @@ class ClimberAccessibilityService : AccessibilityService() {
         ClimberCaptureService.requestStop(this, reason)
     }
 
+    private fun isTargetForeground(): Boolean {
+        val prefs = SessionState.prefs(this)
+        val target = prefs.getString(SessionState.TARGET_PACKAGE, null)
+        return prefs.getBoolean(SessionState.LOCKED, false) &&
+            target != null && lastObservedPackage == target
+    }
+
     private fun performActionInternal(action: Int): Boolean {
         if (action !in ACTION_DIRECTIONS.indices) return false
         val prefs = SessionState.prefs(this)
@@ -118,9 +126,7 @@ class ClimberAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
-    override fun onInterrupt() {
-        // Android can interrupt accessibility events temporarily; no action is queued here.
-    }
+    override fun onInterrupt() = Unit
 
     override fun onDestroy() {
         if (activeService === this) activeService = null
