@@ -50,6 +50,8 @@ class TinyAgent private constructor(context: Context) {
         }
 
         fun reward(context: Context, amount: Float) = initialize(context).giveReward(amount)
+        fun commitPendingDecision(context: Context) = initialize(context).commitPendingDecision()
+        fun discardPendingDecision(context: Context) = initialize(context).discardPendingDecision()
         fun stats(context: Context): AgentStats = initialize(context).getStats()
         fun exportBackup(context: Context): String = initialize(context).exportBackupJson()
         fun importBackup(context: Context, json: String) = initialize(context).importBackupJson(json)
@@ -67,6 +69,7 @@ class TinyAgent private constructor(context: Context) {
     private val store = ExperienceStore(appContext)
     private val weights = FloatArray(PARAMS)
     private val trajectory = ArrayDeque<Decision>()
+    private var pendingDecision: Decision? = null
 
     init {
         if (!loadWeights()) {
@@ -122,9 +125,22 @@ class TinyAgent private constructor(context: Context) {
             }
         }
 
-        trajectory.addLast(Decision(state, hidden, probabilities, action))
-        while (trajectory.size > TRAJECTORY_LIMIT) trajectory.removeFirst()
+        // Do not train on a choice until AccessibilityService confirms the gesture completed.
+        pendingDecision = Decision(state, hidden, probabilities, action)
         return action
+    }
+
+    @Synchronized
+    fun commitPendingDecision() {
+        val completed = pendingDecision ?: return
+        pendingDecision = null
+        trajectory.addLast(completed)
+        while (trajectory.size > TRAJECTORY_LIMIT) trajectory.removeFirst()
+    }
+
+    @Synchronized
+    fun discardPendingDecision() {
+        pendingDecision = null
     }
 
     @Synchronized
