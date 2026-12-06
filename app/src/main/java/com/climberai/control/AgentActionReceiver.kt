@@ -19,8 +19,9 @@ class AgentActionReceiver : BroadcastReceiver() {
                     .putString(SessionState.TARGET_PACKAGE, pending)
                     .putString(SessionState.PENDING_PACKAGE, null)
                     .putBoolean(SessionState.LOCKED, true)
-                    .putBoolean(SessionState.LEARNING, false)
-                    .putString(SessionState.STATUS, "Juego bloqueado: $pending. Pulsa Iniciar aprendizaje.")
+                    .putBoolean(SessionState.LEARNING, true)
+                    .putString(SessionState.LAST_GESTURE_RESULT, "esperando a que Getting Over It vuelva al primer plano")
+                    .putString(SessionState.STATUS, "Juego confirmado: aprendizaje automático activo.")
                     .apply()
                 ClimberCaptureService.refreshNotification(context)
             }
