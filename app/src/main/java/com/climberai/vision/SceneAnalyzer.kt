@@ -1,15 +1,19 @@
 package com.climberai.vision
 
 import android.media.Image
+import com.climberai.control.TerrainSupport
 import kotlin.math.abs
-import kotlin.math.cos
+import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
- * Low-cost Getting Over It scene heuristics. This is not a pretrained object detector:
- * it estimates skin-coloured player regions, radial tool edges and horizontal supports.
- * Every estimate carries confidence; rewards require measured character movement or a fall.
+ * Low-cost scene parser for the Android build.
+ *
+ * It deliberately ignores the upper menu/title band, looks for the cauldron/body as
+ * a tracked colour component, finds the small yellow hammer head when visible, and
+ * extracts nearby rock/wood contact edges. It is a heuristic detector, not a trained
+ * object-recognition model; low-confidence scenes produce no movement command.
  */
 object SceneAnalyzer {
     data class Result(
@@ -28,12 +32,27 @@ object SceneAnalyzer {
         val fallDetected: Boolean,
         val orientation: String,
         val reward: Float,
-        val description: String
+        val description: String,
+        val supports: List<TerrainSupport>,
+        val relativeHeight: Float,
+        val verticalDelta: Float,
+        val potDetected: Boolean
     )
 
-    private const val MAX_GRID_DIMENSION = 96
+    private data class Component(
+        val area: Int,
+        val minX: Int,
+        val maxX: Int,
+        val minY: Int,
+        val maxY: Int,
+        val centerX: Float,
+        val centerY: Float
+    )
+
+    private const val MAX_GRID_WIDTH = 128
     private var previousX: Float? = null
     private var previousY: Float? = null
+    private var previousRelativeHeight: Float? = null
     private var lastRewardAt = 0L
     private var lastFallAt = 0L
     private var lastPlayerSeenAt = 0L
@@ -43,6 +62,7 @@ object SceneAnalyzer {
     fun reset() {
         previousX = null
         previousY = null
+        previousRelativeHeight = null
         lastRewardAt = 0L
         lastFallAt = 0L
         lastPlayerSeenAt = 0L
@@ -51,20 +71,15 @@ object SceneAnalyzer {
 
     @Synchronized
     fun analyze(image: Image, now: Long): Result {
-        // Preserve the input aspect ratio. A fixed 96x54 grid distorted portrait gameplay
-        // and displaced the estimated hammer tip by hundreds of screen pixels.
-        val landscape = image.width >= image.height
-        val gridW = if (landscape) MAX_GRID_DIMENSION else
-            (MAX_GRID_DIMENSION.toFloat() * image.width / image.height).roundToInt().coerceAtLeast(32)
-        val gridH = if (landscape)
-            (MAX_GRID_DIMENSION.toFloat() * image.height / image.width).roundToInt().coerceAtLeast(32)
-        else MAX_GRID_DIMENSION
+        val gridW = MAX_GRID_WIDTH
+        val gridH = (MAX_GRID_WIDTH.toFloat() * image.height / image.width)
+            .roundToInt().coerceAtLeast(36)
         val plane = image.planes.first()
         val buffer = plane.buffer.duplicate()
-        val gray = FloatArray(gridW * gridH)
         val red = FloatArray(gridW * gridH)
         val green = FloatArray(gridW * gridH)
         val blue = FloatArray(gridW * gridH)
+        val gray = FloatArray(gridW * gridH)
 
         for (y in 0 until gridH) {
             val sy = (((y + 0.5f) * image.height) / gridH).toInt().coerceIn(0, image.height - 1)
@@ -80,158 +95,134 @@ object SceneAnalyzer {
             }
         }
 
-        val warm = BooleanArray(gridW * gridH)
-        for (y in 7 until gridH - 3) for (x in 3 until gridW - 3) {
+        // The game's opening narration/title sits above the actual play area. Excluding
+        // it prevents bright letters from being mistaken for a body or contact surface.
+        val playTop = (gridH * 0.22f).roundToInt().coerceAtLeast(5)
+        val skinMask = BooleanArray(gridW * gridH)
+        val potMask = BooleanArray(gridW * gridH)
+        val yellowMask = BooleanArray(gridW * gridH)
+        for (y in playTop until gridH - 2) for (x in 2 until gridW - 2) {
             val i = y * gridW + x
-            warm[i] = red[i] > 0.30f && green[i] > 0.14f &&
-                red[i] > green[i] * 1.08f && green[i] > blue[i] * 1.10f &&
-                red[i] < 0.97f && green[i] < 0.88f
+            val r = red[i]
+            val g = green[i]
+            val b = blue[i]
+            skinMask[i] = r > 0.30f && g > 0.16f && r > g * 1.04f &&
+                g > b * 1.08f && r < 0.98f && g < 0.90f
+            potMask[i] = r > 0.22f && r > g * 1.18f && g > b * 1.06f &&
+                b < 0.52f && g < 0.78f
+            yellowMask[i] = r > 0.58f && g > 0.42f && b < 0.40f &&
+                r > g * 0.88f && g > b * 1.25f
         }
 
-        var bestArea = 0
-        var bestX = 0f
-        var bestY = 0f
-        val visited = BooleanArray(gridW * gridH)
-        val queue = IntArray(gridW * gridH)
-        for (start in warm.indices) {
-            if (!warm[start] || visited[start]) continue
-            var head = 0
-            var tail = 0
-            queue[tail++] = start
-            visited[start] = true
-            var sumX = 0f
-            var sumY = 0f
-            while (head < tail) {
-                val p = queue[head++]
-                val x = p % gridW
-                val y = p / gridW
-                sumX += x
-                sumY += y
-                for (dy in -1..1) for (dx in -1..1) {
-                    if (dx == 0 && dy == 0) continue
-                    val nx = x + dx
-                    val ny = y + dy
-                    if (nx !in 3 until gridW - 3 || ny !in 7 until gridH - 3) continue
-                    val ni = ny * gridW + nx
-                    if (warm[ni] && !visited[ni]) {
-                        visited[ni] = true
-                        queue[tail++] = ni
+        val skinComponents = components(skinMask, gridW, gridH, playTop)
+            .filter { it.area in 5..260 && it.centerY > gridH * 0.30f }
+            .filter { (it.maxX - it.minX + 1) in 2..30 && (it.maxY - it.minY + 1) in 2..30 }
+        val potComponents = components(potMask, gridW, gridH, playTop)
+            .filter { it.area in 6..240 && it.centerY > gridH * 0.34f }
+            .filter {
+                val w = it.maxX - it.minX + 1
+                val h = it.maxY - it.minY + 1
+                w in 3..22 && h in 3..24 && w.toFloat() / h.toFloat() in 0.38f..2.15f
+            }
+
+        val skin = skinComponents.maxByOrNull { component ->
+            component.area * (1.0f - abs(component.centerY / gridH - 0.58f)).coerceAtLeast(0.2f)
+        }
+        val pot = potComponents.maxByOrNull { it.area }
+
+        // Prefer the cauldron's top/centre as the hammer pivot. If the pot is black or
+        // hidden, fall back to the tracked torso and estimate the hand joint just below it.
+        val pivotX: Float
+        val pivotY: Float
+        val playerConfidence: Float
+        val playerDetected: Boolean
+        if (pot != null) {
+            pivotX = pot.centerX / (gridW - 1)
+            pivotY = (pot.minY + (pot.maxY - pot.minY) * 0.30f) / (gridH - 1)
+            playerConfidence = (0.38f + pot.area / 170f).coerceIn(0.35f, 0.88f)
+            playerDetected = true
+        } else if (skin != null) {
+            pivotX = skin.centerX / (gridW - 1)
+            pivotY = (skin.centerY + gridH * 0.045f) / (gridH - 1)
+            playerConfidence = (skin.area / 28f).coerceIn(0.22f, 0.86f)
+            playerDetected = true
+        } else {
+            pivotX = 0.5f
+            pivotY = 0.65f
+            playerConfidence = 0f
+            playerDetected = false
+        }
+
+        val yellowComponents = components(yellowMask, gridW, gridH, playTop)
+            .filter { it.area in 2..70 }
+            .filter {
+                val w = it.maxX - it.minX + 1
+                val h = it.maxY - it.minY + 1
+                w in 1..12 && h in 1..12 && w.toFloat() / h.toFloat() in 0.35f..2.8f
+            }
+        val yellowTip = if (playerDetected) {
+            yellowComponents
+                .mapNotNull { component ->
+                    val x = component.centerX / (gridW - 1)
+                    val y = component.centerY / (gridH - 1)
+                    val distance = hypot((x - pivotX) * 1.45f, y - pivotY)
+                    if (distance !in 0.055f..0.38f) null
+                    else {
+                        val sizePenalty = abs(component.area - 10) / 45f
+                        component to (distance + sizePenalty)
                     }
                 }
-            }
-            if (tail > bestArea) {
-                bestArea = tail
-                bestX = sumX / tail / (gridW - 1)
-                bestY = sumY / tail / (gridH - 1)
+                .minByOrNull { it.second }?.first
+        } else null
+
+        var hammerDetected = yellowTip != null
+        var hammerX = yellowTip?.centerX?.div(gridW - 1) ?: pivotX
+        var hammerY = yellowTip?.centerY?.div(gridH - 1) ?: pivotY
+        var hammerConfidence = if (yellowTip != null) {
+            (0.48f + yellowTip.area / 55f).coerceIn(0.42f, 0.88f)
+        } else 0f
+        if (!hammerDetected && playerDetected) {
+            val radial = findDarkHandle(gray, red, green, blue, gridW, gridH, pivotX, pivotY)
+            if (radial != null) {
+                hammerDetected = true
+                hammerX = radial.first
+                hammerY = radial.second
+                hammerConfidence = 0.32f
             }
         }
 
-        val playerDetected = bestArea >= 4
-        val playerConfidence = if (playerDetected) (bestArea / 22f).coerceIn(0.20f, 0.92f) else 0f
-        val px = bestX
-        val py = bestY
+        val supports = if (playerDetected) {
+            detectSupports(red, green, blue, gray, gridW, gridH, playTop, pivotX, pivotY)
+        } else emptyList()
 
-        var hammerDetected = false
-        var hammerAngle = 0f
-        var hammerConfidence = 0f
-        var hammerX = px
-        var hammerY = py
-        if (playerDetected) {
-            var bestScore = 0f
-            var bestAngle = 0f
-            for (a in 0 until 72) {
-                val angle = a * (Math.PI.toFloat() / 36f)
-                val dx = cos(angle)
-                val dy = sin(angle)
-                val nx = -dy
-                val ny = dx
-                var score = 0f
-                var samples = 0
-                for (step in 3..22) {
-                    val x = (px * (gridW - 1) + dx * step).roundToInt()
-                    val y = (py * (gridH - 1) + dy * step).roundToInt()
-                    if (x !in 2 until gridW - 2 || y !in 2 until gridH - 2) continue
-                    val x1 = (x + nx).roundToInt().coerceIn(0, gridW - 1)
-                    val y1 = (y + ny).roundToInt().coerceIn(0, gridH - 1)
-                    val x2 = (x - nx).roundToInt().coerceIn(0, gridW - 1)
-                    val y2 = (y - ny).roundToInt().coerceIn(0, gridH - 1)
-                    score += abs(gray[y1 * gridW + x1] - gray[y2 * gridW + x2])
-                    samples++
-                }
-                val normalized = if (samples > 0) score / samples else 0f
-                if (normalized > bestScore) {
-                    bestScore = normalized
-                    bestAngle = angle
-                }
-            }
-            hammerConfidence = (bestScore * 3.5f).coerceIn(0f, 0.95f)
-            hammerDetected = hammerConfidence >= 0.14f
-            hammerAngle = bestAngle * 180f / Math.PI.toFloat()
-            if (hammerDetected) {
-                hammerX = (px + cos(bestAngle) * 17f / (gridW - 1)).coerceIn(0f, 1f)
-                hammerY = (py + sin(bestAngle) * 17f / (gridH - 1)).coerceIn(0f, 1f)
-            }
-        }
-
-        var platformDetected = false
-        var platformY = 0f
-        if (playerDetected) {
-            val playerPixelX = (px * (gridW - 1)).roundToInt()
-            val fromY = (py * (gridH - 1) + 2).roundToInt().coerceAtLeast(2)
-            val toY = (py * (gridH - 1) + 22).roundToInt().coerceAtMost(gridH - 2)
-            var bestRun = 0
-            var bestRow = -1
-            for (y in fromY..toY) {
-                var run = 0
-                var longest = 0
-                var overlapsPlayer = false
-                var runStart = 0
-                for (x in 2 until gridW - 2) {
-                    val edge = abs(gray[(y + 1) * gridW + x] - gray[(y - 1) * gridW + x])
-                    if (edge > 0.13f) {
-                        if (run == 0) runStart = x
-                        run++
-                        if (playerPixelX in (runStart - 8)..(x + 8)) overlapsPlayer = true
-                        if (run > longest) longest = run
-                    } else {
-                        if (longest < run) longest = run
-                        run = 0
-                    }
-                }
-                if (longest >= 12 && overlapsPlayer && longest > bestRun) {
-                    bestRun = longest
-                    bestRow = y
-                }
-            }
-            if (bestRow >= 0) {
-                platformDetected = true
-                platformY = bestRow.toFloat() / (gridH - 1)
-            }
-        }
+        val groundY = supports
+            .filter { it.x in (pivotX - 0.22f)..(pivotX + 0.22f) && it.y > pivotY - 0.02f }
+            .minByOrNull { it.y - pivotY }
+            ?.y ?: (pivotY + 0.18f).coerceAtMost(0.92f)
+        val relativeHeight = groundY - pivotY
 
         val oldX = previousX
         val oldY = previousY
-        val dx = if (playerDetected && oldX != null) px - oldX else 0f
-        val dy = if (playerDetected && oldY != null) py - oldY else 0f
+        val verticalDelta = if (playerDetected && oldY != null) pivotY - oldY else 0f
         if (playerDetected) {
             missingFrames = 0
             lastPlayerSeenAt = now
         } else {
             missingFrames++
         }
-        val suddenDrop = playerDetected && oldY != null && dy > 0.075f &&
-            playerConfidence >= 0.28f
+
+        val suddenDrop = playerDetected && oldY != null && verticalDelta > 0.075f && playerConfidence >= 0.30f
         val disappeared = !playerDetected && missingFrames >= 4 && oldY != null &&
             oldY > 0.42f && lastPlayerSeenAt > 0L && now - lastPlayerSeenAt > 2500L
         val fallDetected = (suddenDrop || disappeared) && now - lastFallAt > 2500L
 
-        // Standing still on a platform is not progress. Never reward a static scene.
+        val heightDelta = if (previousRelativeHeight != null) relativeHeight - previousRelativeHeight!! else 0f
         val reward = MotionRewardPolicy.reward(
             fallDetected = fallDetected,
             playerDetected = playerDetected,
             hasPreviousPlayerPosition = oldY != null,
             playerConfidence = playerConfidence,
-            verticalDelta = dy,
+            verticalDelta = verticalDelta,
             millisSinceLastReward = now - lastRewardAt
         )
         if (reward != 0f) {
@@ -239,38 +230,193 @@ object SceneAnalyzer {
             lastRewardAt = now
         }
 
-        val orientation = if (hammerDetected && abs(dx) > 0.018f) {
-            val hammerDx = cos(hammerAngle * Math.PI.toFloat() / 180f)
-            if (hammerDx * dx >= 0f) "martillo delante (estimado)" else "martillo detrás (estimado)"
-        } else if (hammerDetected) {
-            "orientación lateral sin confirmar"
-        } else {
-            "sin orientación fiable"
+        val angle = if (hammerDetected) {
+            Math.toDegrees(atan2((hammerY - pivotY).toDouble(), ((hammerX - pivotX) * 1.45f).toDouble())).toFloat()
+        } else 0f
+        val orientation = when {
+            !hammerDetected -> "punta del martillo no confirmada"
+            hammerX >= pivotX -> "martillo a la derecha"
+            else -> "martillo a la izquierda"
         }
 
-        val cliffRisk = playerDetected && !platformDetected && py > 0.48f
+        val cliffRisk = playerDetected && supports.none { it.y > pivotY && abs(it.x - pivotX) < 0.16f }
         if (playerDetected) {
-            previousX = px
-            previousY = py
+            previousX = pivotX
+            previousY = pivotY
+            previousRelativeHeight = relativeHeight
         } else if (fallDetected) {
             previousX = null
             previousY = null
+            previousRelativeHeight = null
             missingFrames = 0
         }
 
         val description = when {
-            fallDetected -> "Caída probable · penalización automática"
-            playerDetected && hammerDetected && platformDetected -> "Personaje, martillo y apoyo estimados"
-            playerDetected && hammerDetected -> "Personaje y martillo estimados"
-            playerDetected -> "Personaje estimado; buscando martillo y apoyo"
-            else -> "Buscando personaje (sin detección fiable)"
+            !playerDetected -> "No se detecta el caldero/personaje · IA en espera"
+            supports.isEmpty() -> "Personaje detectado · buscando suelo, roca o rama alcanzable"
+            fallDetected -> "Caída probable · preparando recuperación"
+            hammerDetected -> "Caldero, martillo y ${supports.size} posibles apoyos detectados"
+            else -> "Caldero detectado · punta del martillo sin confirmar · apoyos detectados"
         }
 
         return Result(
-            playerDetected, px, py, playerConfidence,
-            hammerDetected, hammerAngle, hammerX, hammerY, hammerConfidence,
-            platformDetected, platformY, cliffRisk, fallDetected,
-            orientation, reward, description
+            playerDetected, pivotX, pivotY, playerConfidence,
+            hammerDetected, angle, hammerX, hammerY, hammerConfidence,
+            supports.isNotEmpty(), groundY, cliffRisk, fallDetected,
+            orientation, reward, description, supports, relativeHeight, heightDelta, pot != null
         )
+    }
+
+    private fun components(mask: BooleanArray, width: Int, height: Int, minY: Int): List<Component> {
+        val visited = BooleanArray(mask.size)
+        val queue = IntArray(mask.size)
+        val out = ArrayList<Component>()
+        for (start in mask.indices) {
+            val sy = start / width
+            if (!mask[start] || visited[start] || sy < minY || sy >= height - 2) continue
+            var head = 0
+            var tail = 0
+            queue[tail++] = start
+            visited[start] = true
+            var sumX = 0f
+            var sumY = 0f
+            var minX = width
+            var maxX = -1
+            var minCy = height
+            var maxCy = -1
+            while (head < tail) {
+                val p = queue[head++]
+                val x = p % width
+                val y = p / width
+                sumX += x
+                sumY += y
+                minX = minOf(minX, x)
+                maxX = maxOf(maxX, x)
+                minCy = minOf(minCy, y)
+                maxCy = maxOf(maxCy, y)
+                for (dy in -1..1) for (dx in -1..1) {
+                    if (dx == 0 && dy == 0) continue
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx !in 1 until width - 1 || ny !in minY until height - 2) continue
+                    val ni = ny * width + nx
+                    if (mask[ni] && !visited[ni]) {
+                        visited[ni] = true
+                        queue[tail++] = ni
+                    }
+                }
+            }
+            if (tail > 0) out.add(
+                Component(tail, minX, maxX, minCy, maxCy, sumX / tail, sumY / tail)
+            )
+        }
+        return out
+    }
+
+    private fun detectSupports(
+        red: FloatArray,
+        green: FloatArray,
+        blue: FloatArray,
+        gray: FloatArray,
+        width: Int,
+        height: Int,
+        playTop: Int,
+        pivotX: Float,
+        pivotY: Float
+    ): List<TerrainSupport> {
+        val solid = BooleanArray(width * height)
+        for (i in solid.indices) {
+            val r = red[i]
+            val g = green[i]
+            val b = blue[i]
+            val l = gray[i]
+            val warmRock = r > 0.25f && r > g * 1.035f && g > b * 1.035f && l > 0.24f
+            val grayRock = l > 0.28f && abs(r - g) < 0.13f && abs(g - b) < 0.16f
+            val wood = r > g * 1.10f && g > b * 1.06f && r < 0.78f && l > 0.16f
+            solid[i] = warmRock || grayRock || wood
+        }
+
+        val bestByCell = HashMap<Int, TerrainSupport>()
+        for (y in maxOf(playTop, 8) until height - 2 step 2) {
+            for (x in 3 until width - 3 step 2) {
+                val i = y * width + x
+                if (!solid[i]) continue
+                val dx = (x.toFloat() / (width - 1) - pivotX) * 1.45f
+                val dy = y.toFloat() / (height - 1) - pivotY
+                val distance = hypot(dx, dy)
+                if (distance !in 0.055f..0.34f) continue
+
+                val above = solid[(y - 1) * width + x]
+                val below = solid[(y + 1) * width + x]
+                val left = solid[y * width + x - 1]
+                val right = solid[y * width + x + 1]
+                val edge = (!above || !below || !left || !right)
+                if (!edge) continue
+
+                var neighbours = 0
+                for (ny in -1..1) for (nx in -1..1) {
+                    if (solid[(y + ny) * width + x + nx]) neighbours++
+                }
+                if (neighbours < 3) continue
+                val verticalGradient = abs(gray[(y + 1) * width + x] - gray[(y - 1) * width + x])
+                val horizontalGradient = abs(gray[y * width + x + 1] - gray[y * width + x - 1])
+                val confidence = (0.36f + neighbours * 0.035f + (verticalGradient + horizontalGradient) * 0.45f)
+                    .coerceIn(0.25f, 0.92f)
+                val pointX = x.toFloat() / (width - 1)
+                val pointY = y.toFloat() / (height - 1)
+                val kind = if (red[i] > green[i] * 1.10f && green[i] > blue[i] * 1.06f) "wood" else "rock"
+                val point = TerrainSupport(pointX, pointY, kind, confidence)
+                val cell = (x / 3) * 1000 + (y / 3)
+                val old = bestByCell[cell]
+                if (old == null || point.confidence > old.confidence) bestByCell[cell] = point
+            }
+        }
+
+        return bestByCell.values
+            .sortedBy { hypot((it.x - pivotX) * 1.45f, it.y - pivotY) }
+            .take(180)
+    }
+
+    private fun findDarkHandle(
+        gray: FloatArray,
+        red: FloatArray,
+        green: FloatArray,
+        blue: FloatArray,
+        width: Int,
+        height: Int,
+        pivotX: Float,
+        pivotY: Float
+    ): Pair<Float, Float>? {
+        var bestScore = 0f
+        var bestPoint: Pair<Float, Float>? = null
+        for (angleIndex in 0 until 72) {
+            val angle = angleIndex * (Math.PI.toFloat() / 36f)
+            val dx = kotlin.math.cos(angle)
+            val dy = kotlin.math.sin(angle)
+            var score = 0f
+            var farthest = 0
+            for (step in 5..26) {
+                val x = (pivotX * (width - 1) + dx * step).roundToInt()
+                val y = (pivotY * (height - 1) + dy * step).roundToInt()
+                if (x !in 2 until width - 2 || y !in 2 until height - 2) continue
+                val i = y * width + x
+                val dark = gray[i] < 0.28f && red[i] < 0.34f && green[i] < 0.34f && blue[i] < 0.36f
+                val contrast = abs(gray[(y - 1) * width + x] - gray[(y + 1) * width + x]) +
+                    abs(gray[y * width + x - 1] - gray[y * width + x + 1])
+                if (dark && contrast > 0.06f) {
+                    score += 1f + contrast
+                    farthest = step
+                }
+            }
+            if (score > bestScore && farthest >= 10) {
+                bestScore = score
+                val tipStep = (farthest + 2).coerceAtMost(29)
+                bestPoint = (
+                    (pivotX + dx * tipStep / (width - 1)).coerceIn(0f, 1f) to
+                    (pivotY + dy * tipStep / (height - 1)).coerceIn(0f, 1f)
+                )
+            }
+        }
+        return if (bestScore >= 3.5f) bestPoint else null
     }
 }
