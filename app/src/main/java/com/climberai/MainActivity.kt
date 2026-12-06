@@ -248,7 +248,7 @@ class MainActivity : Activity() {
             isAllCaps = false
             textSize = 12f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            setTextColor(if (selected) bg else text)
+            setTextColor(if (selected) bg else this@MainActivity.text)
             background = rounded(if (selected) accent else panel, if (selected) accent else 0xFF263747.toInt(), 14)
             setOnClickListener { action() }
         }
