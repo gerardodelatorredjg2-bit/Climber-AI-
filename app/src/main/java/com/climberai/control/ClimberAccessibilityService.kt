@@ -143,31 +143,28 @@ class ClimberAccessibilityService : AccessibilityService() {
             null
         }
 
-        if (activePackage == "com.android.systemui") {
-            prefs.edit().putString(SessionState.ACTIVE_WINDOW_PACKAGE, activePackage).apply()
-            return false
-        }
+        val lastForegroundApp = prefs.getString(SessionState.LAST_FOREGROUND_APP, lastObservedPackage)
+        val isForeground = ForegroundWindowResolver.isTargetForeground(
+            targetPackage = target,
+            activeRootPackage = activePackage,
+            lastForegroundAppPackage = lastForegroundApp
+        )
 
-        if (activePackage != null) {
-            prefs.edit().putString(SessionState.ACTIVE_WINDOW_PACKAGE, activePackage).apply()
-            if (activePackage == target) {
-                lastObservedPackage = target
-                return true
-            }
-            // A different app is definitely in front; do not send gestures there.
-            lastObservedPackage = activePackage
-            return false
-        }
-
-        // Some Android/Samsung builds return no active root after dismissing the
-        // notification shade. In that case, use the last non-SystemUI window event.
         prefs.edit()
             .putString(
                 SessionState.ACTIVE_WINDOW_PACKAGE,
-                "sin raíz activa; última app: ${lastObservedPackage ?: "desconocida"}"
+                activePackage ?: "sin raíz activa; última app: ${lastForegroundApp ?: "desconocida"}"
             )
             .apply()
-        return lastObservedPackage == target
+
+        if (isForeground) {
+            lastObservedPackage = target
+            return true
+        }
+
+        // A known different root or the open notification shade blocks all game gestures.
+        if (activePackage != null) lastObservedPackage = activePackage
+        return false
     }
 
     private fun performActionInternal(action: Int, anchorX: Float?, anchorY: Float?): Boolean {
