@@ -19,7 +19,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.SystemClock
-import android.app.ServiceInfo
+import android.content.pm.ServiceInfo
 import com.climberai.MainActivity
 import com.climberai.SessionState
 import com.climberai.control.AgentActionReceiver
