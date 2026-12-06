@@ -43,11 +43,31 @@ class AgentActionReceiver : BroadcastReceiver() {
                 ClimberCaptureService.refreshNotification(context)
             }
             ACTION_REWARD -> {
-                if (SessionState.isLocked(context)) TinyAgent.reward(context, 1f)
+                if (SessionState.isLocked(context)) {
+                    val before = TinyAgent.stats(context).updates
+                    TinyAgent.reward(context, 1f)
+                    val after = TinyAgent.stats(context).updates
+                    if (after == before) {
+                        prefs.edit().putString(
+                            SessionState.STATUS,
+                            "No se aplicó el punto: todavía no hay un gesto completado que evaluar."
+                        ).apply()
+                    }
+                }
                 ClimberCaptureService.refreshNotification(context)
             }
             ACTION_PENALTY -> {
-                if (SessionState.isLocked(context)) TinyAgent.reward(context, -1f)
+                if (SessionState.isLocked(context)) {
+                    val before = TinyAgent.stats(context).updates
+                    TinyAgent.reward(context, -1f)
+                    val after = TinyAgent.stats(context).updates
+                    if (after == before) {
+                        prefs.edit().putString(
+                            SessionState.STATUS,
+                            "No se aplicó la penalización: todavía no hay un gesto completado que evaluar."
+                        ).apply()
+                    }
+                }
                 ClimberCaptureService.refreshNotification(context)
             }
             ACTION_START_LEARNING -> {
