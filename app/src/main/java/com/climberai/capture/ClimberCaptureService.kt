@@ -365,6 +365,10 @@ class ClimberCaptureService : Service() {
             .putInt(SessionState.FRAME_COUNT, prefs.getInt(SessionState.FRAME_COUNT, 0) + 1)
             .apply()
 
+        if (prefs.getBoolean(SessionState.CLIMB_GESTURE_FAILED, false)) {
+            prefs.edit().putBoolean(SessionState.CLIMB_GESTURE_FAILED, false).apply()
+            climbingPlanner.onGestureRejected("Android canceló el toque anterior")
+        }
         if (ClimberAccessibilityService.isGestureInFlight()) return
 
         val observation = ClimbObservation(
