@@ -2,7 +2,7 @@
 
 Climber AI is an Android prototype exploring on-device visual learning for **Getting Over It**.
 
-## Current milestone: 0.4.1
+## Current milestone: 0.5.0
 
 - User-consented live screen capture with Android MediaProjection.
 - AccessibilityService gesture control, gated by the exact target-game package.
@@ -12,7 +12,9 @@ Climber AI is an Android prototype exploring on-device visual learning for **Get
 - Touch injection and support planning use the full display, from left to right.
 - After 6 seconds without detected movement, the planner starts a held expanding spiral around the cauldron; it releases when progress is detected or after a 10-second limit, then verifies the result across later frames.
 - Spatial-temporal visual encoder: 12x8 coarse luminance plus 16x12 luminance, frame difference, horizontal/vertical gradients, and red-green/blue-green chroma cues.
-- Low-cost scene heuristics estimate a warm-coloured player region, a radial hammer-like edge, horizontal platform/support edges, cliff risk, vertical falls, and a rough front/behind relationship between hammer direction and player motion.
+- Scene detection first uses colour cues, then falls back to grayscale geometry for the player/cauldron, radial edge continuity for the hammer, and high-contrast textured terrain. Different character/cauldron tints are not treated as different object classes.
+- Video study mode imports a local video up to 3 minutes, samples it every 500 ms, stores bounded grayscale/edge fingerprints, and estimates upward/downward/lateral scene-motion episodes. Original videos and decoded frames are not retained.
+- Video study is visual/motion pretraining: an ordinary recording does not expose the player's touchscreen contacts, so it cannot reliably infer the exact touch gesture behind every movement. Live play still validates its own touches through observed progress and feedback.
 - Automatic rewards are limited to high-confidence estimated upward movement, stable support, and probable falls.
 - Small on-device policy: 1,248 visual features → 24 hidden units → 8 gesture choices.
 - Recent-action trajectory: rewards are assigned across up to 24 recent decisions with a discount.
@@ -22,6 +24,8 @@ Climber AI is an Android prototype exploring on-device visual learning for **Get
 - Legacy 0.1 model weights are mapped into the new model's coarse-luminance input where possible.
 
 ## Important vision limitations
+
+Video study is a bounded visual/motion memory, not supervised imitation of hidden touchscreen inputs. It records grayscale and edge patterns plus coarse scene translation. The live planner still validates movement in the running game.
 
 This is still a learning prototype, not a pretrained autonomous player. The player, hammer, platform, cliff, orientation and fall labels are heuristic estimates based on colour, edges and short-term motion. They are not a robust semantic object detector or a trained pose/orientation model. The game camera can move, lighting and scenery can resemble the player/hammer, and the estimates can be wrong. Automatic rewards are confidence-gated but may still be mistaken. The app cannot guarantee that it will complete the game.
 

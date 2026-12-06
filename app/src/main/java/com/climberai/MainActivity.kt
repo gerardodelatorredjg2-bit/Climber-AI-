@@ -23,6 +23,8 @@ import org.json.JSONObject
 import com.climberai.capture.ClimberCaptureService
 import com.climberai.control.ClimberAccessibilityService
 import com.climberai.learning.TinyAgent
+import com.climberai.learning.VideoTrainingEngine
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private lateinit var statusView: TextView
@@ -31,6 +33,11 @@ class MainActivity : Activity() {
     private val captureRequestCode = 7301
     private val exportRequestCode = 7303
     private val importRequestCode = 7304
+    private val videoTrainRequestCode = 7305
+    private val videoTrainingExecutor = Executors.newSingleThreadExecutor()
+    private var videoTrainingRunning = false
+    private var videoTrainingStatus: String? = null
+    private lateinit var videoTrainingView: TextView
     private val mainHandler = Handler(Looper.getMainLooper())
     private val refreshRunnable = object : Runnable {
         override fun run() {
@@ -172,6 +179,28 @@ class MainActivity : Activity() {
             setLineSpacing(dp(4).toFloat(), 1.05f)
         }
         page.addView(statsView, matchWrap())
+
+        addSectionHeader(page, "ENTRENAMIENTO CON VÍDEOS", "Enséñale patrones visuales del mismo juego")
+        videoTrainingView = label(VideoTrainingEngine.summary(this), 12f, text, false).apply {
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(panel, 0xFF263747.toInt(), 18)
+            setLineSpacing(dp(3).toFloat(), 1.0f)
+        }
+        page.addView(videoTrainingView, matchWrap())
+        addAction(page, "▶", "Analizar vídeo de entrenamiento", "Selecciona un vídeo de Getting Over It de hasta 3 minutos. Extrae fotogramas, contornos en gris y movimientos de la escena; no guarda el vídeo.", orange) {
+            if (SessionState.isLearning(this)) {
+                toast("Pausa primero el control del juego para entrenar con un vídeo.")
+            } else if (videoTrainingRunning) {
+                toast("Ya se está analizando un vídeo.")
+            } else {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "video/*"
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivityForResult(intent, videoTrainRequestCode)
+            }
+        }
 
         addAction(page, "↗", "Exportar progreso y preferencias", "Guarda la puntuación, nivel, apoyos aprendidos y la memoria heredada.", blue) {
             if (SessionState.isLearning(this)) toast("Pausa el aprendizaje desde la notificación antes de exportar.")
@@ -318,6 +347,9 @@ class MainActivity : Activity() {
             append("Fase del controlador  ·  ").append(prefs.getString(SessionState.CLIMB_PHASE, "BUSCAR APOYO")).append("\n")
             append("Estado del plan  ·  ").append(prefs.getString(SessionState.CLIMB_STATUS, "Esperando análisis de escena"))
         }
+        if (::videoTrainingView.isInitialized) {
+            videoTrainingView.text = videoTrainingStatus ?: VideoTrainingEngine.summary(this)
+        }
         val climbScore = prefs.getFloat(SessionState.CLIMB_TOTAL_SCORE, 0f)
         val climbLevel = prefs.getInt(SessionState.CLIMB_LEVEL, 1)
         val nextLevelPoints = com.climberai.control.ClimbRewardPolicy.pointsToNextLevel(climbScore)
@@ -385,9 +417,39 @@ class MainActivity : Activity() {
             when (requestCode) {
                 exportRequestCode -> exportBackup(data.data!!)
                 importRequestCode -> importBackup(data.data!!)
+                videoTrainRequestCode -> startVideoTraining(data.data!!)
             }
         }
         refreshStatus()
+    }
+
+    private fun startVideoTraining(uri: Uri) {
+        videoTrainingRunning = true
+        videoTrainingStatus = "Preparando el vídeo…"
+        if (::videoTrainingView.isInitialized) videoTrainingView.text = videoTrainingStatus
+        videoTrainingExecutor.execute {
+            try {
+                val report = VideoTrainingEngine.train(applicationContext, uri) { progress ->
+                    mainHandler.post {
+                        videoTrainingStatus = "Analizando vídeo… $progress%\nExtrayendo formas, contornos y desplazamientos de escena."
+                        if (::videoTrainingView.isInitialized) videoTrainingView.text = videoTrainingStatus
+                    }
+                }
+                mainHandler.post {
+                    videoTrainingRunning = false
+                    videoTrainingStatus = report.summary
+                    refreshStatus()
+                    toast("Entrenamiento del vídeo terminado: ${report.framesAnalyzed} fotogramas analizados.")
+                }
+            } catch (error: Exception) {
+                mainHandler.post {
+                    videoTrainingRunning = false
+                    videoTrainingStatus = "No se pudo analizar el vídeo: ${error.message}"
+                    refreshStatus()
+                    toast("Error al entrenar con el vídeo: ${error.message}")
+                }
+            }
+        }
     }
 
     private fun exportBackup(uri: Uri) {
@@ -403,6 +465,7 @@ class MainActivity : Activity() {
                 .put("format", "climber-ai-progress-v1")
                 .put("progress", progress)
                 .put("legacy_model", TinyAgent.exportBackup(this))
+                .put("video_memory", VideoTrainingEngine.exportMemory(this))
             contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
                 it.write(backup.toString(2))
             } ?: throw IllegalStateException("No se pudo abrir el archivo de destino.")
@@ -420,6 +483,8 @@ class MainActivity : Activity() {
             if (root.optString("format") == "climber-ai-progress-v1") {
                 val legacyModel = root.optString("legacy_model")
                 if (legacyModel.isNotBlank()) TinyAgent.importBackup(this, legacyModel)
+                val videoMemory = root.optString("video_memory", "")
+                if (videoMemory.isNotBlank()) VideoTrainingEngine.importMemory(this, videoMemory)
                 val progress = root.optJSONObject("progress")
                     ?: throw IllegalArgumentException("La copia no contiene datos de progresión.")
                 SessionState.prefs(this).edit()

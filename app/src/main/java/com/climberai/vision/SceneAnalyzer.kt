@@ -10,10 +10,10 @@ import kotlin.math.roundToInt
 /**
  * Low-cost scene parser for the Android build.
  *
- * It deliberately ignores the upper menu/title band, looks for the cauldron/body as
- * a tracked colour component, finds the small yellow hammer head when visible, and
- * extracts nearby rock/wood contact edges. It is a heuristic detector, not a trained
- * object-recognition model; low-confidence scenes produce no movement command.
+ * Colour masks are only the first pass. When they fail, a grayscale/geometry fallback
+ * tracks compact shapes, estimates the hammer from radial edge continuity, and accepts
+ * textured solid edges as terrain. The fallback is deliberately confidence-limited:
+ * it is colour-independent, but it is still a heuristic rather than a neural detector.
  */
 object SceneAnalyzer {
     data class Result(
@@ -144,7 +144,7 @@ object SceneAnalyzer {
             component.area * (1.0f - abs(component.centerY / gridH - 0.58f)).coerceAtLeast(0.2f) -
                 trackingPenalty
         }
-        val pot = potComponents.maxByOrNull { component ->
+        val colourPot = potComponents.maxByOrNull { component ->
             val x = component.centerX / (gridW - 1)
             val y = (component.minY + (component.maxY - component.minY) * 0.30f) / (gridH - 1)
             val trackingPenalty = if (priorX != null && priorY != null) {
@@ -152,6 +152,11 @@ object SceneAnalyzer {
             } else 0f
             component.area - trackingPenalty
         }
+        // A different skin or cauldron tint should not erase the player. Otsu luminance
+        // segmentation supplies a shape-only candidate when the colour masks find none.
+        val shapeBody = if (colourPot == null && skin == null) {
+            findShapePlayer(gray, gridW, gridH, playTop, priorX, priorY)
+        } else null
 
         // Prefer the cauldron's top/centre as the hammer pivot. If the pot is black or
         // hidden, fall back to the tracked torso and estimate the hand joint just below it.
@@ -159,15 +164,20 @@ object SceneAnalyzer {
         val pivotY: Float
         val playerConfidence: Float
         val playerDetected: Boolean
-        if (pot != null) {
-            pivotX = pot.centerX / (gridW - 1)
-            pivotY = (pot.minY + (pot.maxY - pot.minY) * 0.30f) / (gridH - 1)
-            playerConfidence = (0.38f + pot.area / 170f).coerceIn(0.35f, 0.88f)
+        if (colourPot != null) {
+            pivotX = colourPot.centerX / (gridW - 1)
+            pivotY = (colourPot.minY + (colourPot.maxY - colourPot.minY) * 0.30f) / (gridH - 1)
+            playerConfidence = (0.38f + colourPot.area / 170f).coerceIn(0.35f, 0.88f)
             playerDetected = true
         } else if (skin != null) {
             pivotX = skin.centerX / (gridW - 1)
             pivotY = (skin.centerY + gridH * 0.045f) / (gridH - 1)
             playerConfidence = (skin.area / 28f).coerceIn(0.22f, 0.86f)
+            playerDetected = true
+        } else if (shapeBody != null) {
+            pivotX = shapeBody.centerX / (gridW - 1)
+            pivotY = shapeBody.centerY / (gridH - 1)
+            playerConfidence = (0.34f + shapeBody.area / 260f).coerceIn(0.34f, 0.62f)
             playerDetected = true
         } else {
             pivotX = 0.5f
@@ -297,7 +307,7 @@ object SceneAnalyzer {
             missingFrames = 0
         }
 
-        val description = when {
+        val cauldronOrBodyDetected = colourPot != null || shapeBody != null\n        val description = when {
             !playerDetected -> "No se detecta el caldero/personaje · IA en espera"
             supports.isEmpty() -> "Personaje detectado · buscando suelo, roca o rama alcanzable"
             fallDetected -> "Caída probable · preparando recuperación"
@@ -309,8 +319,87 @@ object SceneAnalyzer {
             playerDetected, pivotX, pivotY, playerConfidence,
             hammerDetected, angle, hammerX, hammerY, hammerConfidence,
             supports.isNotEmpty(), groundY, cliffRisk, fallDetected,
-            orientation, reward, description, supports, relativeHeight, heightDelta, pot != null
+            orientation, reward, description, supports, relativeHeight, heightDelta, cauldronOrBodyDetected
         )
+    }
+
+    /**
+     * Colour-agnostic player fallback. Otsu separates foreground/background luminance;
+     * compact candidates near the previous player position (or usual centre area) win.
+     */
+    private fun findShapePlayer(
+        gray: FloatArray,
+        width: Int,
+        height: Int,
+        minY: Int,
+        priorX: Float?,
+        priorY: Float?
+    ): Component? {
+        val histogram = IntArray(32)
+        var total = 0
+        var sum = 0.0
+        for (y in minY until height - 2) for (x in 2 until width - 2) {
+            val bin = (gray[y * width + x] * 31f).toInt().coerceIn(0, 31)
+            histogram[bin]++
+            total++
+            sum += bin
+        }
+        if (total == 0) return null
+        var backgroundCount = 0
+        var backgroundSum = 0.0
+        var bestVariance = -1.0
+        var threshold = 15
+        for (candidate in 1 until 31) {
+            backgroundCount += histogram[candidate - 1]
+            backgroundSum += (candidate - 1) * histogram[candidate - 1]
+            val foregroundCount = total - backgroundCount
+            if (backgroundCount == 0 || foregroundCount == 0) continue
+            val meanBackground = backgroundSum / backgroundCount
+            val meanForeground = (sum - backgroundSum) / foregroundCount
+            val variance = backgroundCount.toDouble() * foregroundCount *
+                (meanBackground - meanForeground) * (meanBackground - meanForeground)
+            if (variance > bestVariance) {
+                bestVariance = variance
+                threshold = candidate
+            }
+        }
+
+        var best: Component? = null
+        var bestScore = Float.NEGATIVE_INFINITY
+        for (lightSide in 0..1) {
+            val mask = BooleanArray(width * height)
+            for (y in minY until height - 2) for (x in 2 until width - 2) {
+                val value = gray[y * width + x]
+                mask[y * width + x] = if (lightSide == 0) {
+                    value * 31f < threshold
+                } else {
+                    value * 31f >= threshold
+                }
+            }
+            val candidates = components(mask, width, height, minY)
+            for (candidate in candidates) {
+                if (candidate.area !in 6..220) continue
+                val boxWidth = candidate.maxX - candidate.minX + 1
+                val boxHeight = candidate.maxY - candidate.minY + 1
+                if (boxWidth !in 3..22 || boxHeight !in 3..24) continue
+                val ratio = boxWidth.toFloat() / boxHeight
+                if (ratio !in 0.38f..2.15f) continue
+                val x = candidate.centerX / (width - 1)
+                val y = candidate.centerY / (height - 1)
+                if (y < height * 0.34f / (height - 1) || y > 0.91f) continue
+                if (candidate.minX <= 3 || candidate.maxX >= width - 4) continue
+                val expectedX = priorX ?: 0.5f
+                val expectedY = priorY ?: 0.64f
+                val distance = hypot((x - expectedX) * 1.45f, y - expectedY)
+                val compactness = 1f - abs(ratio - 0.95f).coerceAtMost(1.4f) * 0.18f
+                val score = candidate.area * compactness - distance * if (priorX == null) 32f else 72f
+                if (score > bestScore) {
+                    bestScore = score
+                    best = candidate
+                }
+            }
+        }
+        return best?.takeIf { bestScore > 2.0f }
     }
 
     private fun components(mask: BooleanArray, width: Int, height: Int, minY: Int): List<Component> {
@@ -388,7 +477,13 @@ object SceneAnalyzer {
             barkMask[i] = !blockedMask[i] && r > b * 1.12f && g > b * 1.08f &&
                 l in 0.12f..0.66f && r > g * 0.70f && r < g * 1.40f
             woodMask[i] = wood && !blockedMask[i]
-            solid[i] = !blockedMask[i] && (warmRock || grayRock || wood)
+            val x = i % width
+            val y = i / width
+            val texturedEdge = if (x in 1 until width - 1 && y in 1 until height - 1) {
+                abs(gray[i - 1] - gray[i + 1]) + abs(gray[i - width] - gray[i + width]) > 0.12f
+            } else false
+            val neutralTexturedRock = l in 0.18f..0.84f && texturedEdge
+            solid[i] = !blockedMask[i] && (warmRock || grayRock || wood || neutralTexturedRock)
         }
 
         // A tree trunk is a narrow, continuous bark-coloured vertical run.
@@ -534,10 +629,11 @@ object SceneAnalyzer {
                 val y = (pivotY * (height - 1) + dy * step).roundToInt()
                 if (x !in 2 until width - 2 || y !in 2 until height - 2) continue
                 val i = y * width + x
-                val dark = gray[i] < 0.28f && red[i] < 0.34f && green[i] < 0.34f && blue[i] < 0.36f
+                // The rod can be any tint. Follow a continuous, high-contrast radial edge
+                // rather than requiring the old dark-handle colour.
                 val contrast = abs(gray[(y - 1) * width + x] - gray[(y + 1) * width + x]) +
                     abs(gray[y * width + x - 1] - gray[y * width + x + 1])
-                if (dark && contrast > 0.06f) {
+                if (gray[i] in 0.06f..0.96f && contrast > 0.085f) {
                     score += 1f + contrast
                     farthest = step
                 }
@@ -551,6 +647,6 @@ object SceneAnalyzer {
                 )
             }
         }
-        return if (bestScore >= 3.5f) bestPoint else null
+        return if (bestScore >= 4.5f) bestPoint else null
     }
 }
