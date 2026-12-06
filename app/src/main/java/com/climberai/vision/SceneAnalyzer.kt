@@ -31,8 +31,7 @@ object SceneAnalyzer {
         val description: String
     )
 
-    private const val W = 96
-    private const val H = 54
+    private const val MAX_GRID_DIMENSION = 96
     private var previousX: Float? = null
     private var previousY: Float? = null
     private var lastRewardAt = 0L
@@ -54,19 +53,27 @@ object SceneAnalyzer {
 
     @Synchronized
     fun analyze(image: Image, now: Long): Result {
+        // Preserve the input aspect ratio. A fixed 96x54 grid distorted portrait gameplay
+        // and displaced the estimated hammer tip by hundreds of screen pixels.
+        val landscape = image.width >= image.height
+        val gridW = if (landscape) MAX_GRID_DIMENSION else
+            (MAX_GRID_DIMENSION.toFloat() * image.width / image.height).roundToInt().coerceAtLeast(32)
+        val gridH = if (landscape)
+            (MAX_GRID_DIMENSION.toFloat() * image.height / image.width).roundToInt().coerceAtLeast(32)
+        else MAX_GRID_DIMENSION
         val plane = image.planes.first()
         val buffer = plane.buffer.duplicate()
-        val gray = FloatArray(W * H)
-        val red = FloatArray(W * H)
-        val green = FloatArray(W * H)
-        val blue = FloatArray(W * H)
+        val gray = FloatArray(gridW * gridH)
+        val red = FloatArray(gridW * gridH)
+        val green = FloatArray(gridW * gridH)
+        val blue = FloatArray(gridW * gridH)
 
-        for (y in 0 until H) {
-            val sy = (((y + 0.5f) * image.height) / H).toInt().coerceIn(0, image.height - 1)
-            for (x in 0 until W) {
-                val sx = (((x + 0.5f) * image.width) / W).toInt().coerceIn(0, image.width - 1)
+        for (y in 0 until gridH) {
+            val sy = (((y + 0.5f) * image.height) / gridH).toInt().coerceIn(0, image.height - 1)
+            for (x in 0 until gridW) {
+                val sx = (((x + 0.5f) * image.width) / gridW).toInt().coerceIn(0, image.width - 1)
                 val offset = sy * plane.rowStride + sx * plane.pixelStride
-                val i = y * W + x
+                val i = y * gridW + x
                 if (offset + 2 >= buffer.limit()) continue
                 red[i] = (buffer.get(offset).toInt() and 255) / 255f
                 green[i] = (buffer.get(offset + 1).toInt() and 255) / 255f
@@ -75,9 +82,9 @@ object SceneAnalyzer {
             }
         }
 
-        val warm = BooleanArray(W * H)
-        for (y in 7 until H - 3) for (x in 3 until W - 3) {
-            val i = y * W + x
+        val warm = BooleanArray(gridW * gridH)
+        for (y in 7 until gridH - 3) for (x in 3 until gridW - 3) {
+            val i = y * gridW + x
             warm[i] = red[i] > 0.30f && green[i] > 0.14f &&
                 red[i] > green[i] * 1.08f && green[i] > blue[i] * 1.10f &&
                 red[i] < 0.97f && green[i] < 0.88f
@@ -86,8 +93,8 @@ object SceneAnalyzer {
         var bestArea = 0
         var bestX = 0f
         var bestY = 0f
-        val visited = BooleanArray(W * H)
-        val queue = IntArray(W * H)
+        val visited = BooleanArray(gridW * gridH)
+        val queue = IntArray(gridW * gridH)
         for (start in warm.indices) {
             if (!warm[start] || visited[start]) continue
             var head = 0
@@ -98,16 +105,16 @@ object SceneAnalyzer {
             var sumY = 0f
             while (head < tail) {
                 val p = queue[head++]
-                val x = p % W
-                val y = p / W
+                val x = p % gridW
+                val y = p / gridW
                 sumX += x
                 sumY += y
                 for (dy in -1..1) for (dx in -1..1) {
                     if (dx == 0 && dy == 0) continue
                     val nx = x + dx
                     val ny = y + dy
-                    if (nx !in 3 until W - 3 || ny !in 7 until H - 3) continue
-                    val ni = ny * W + nx
+                    if (nx !in 3 until gridW - 3 || ny !in 7 until gridH - 3) continue
+                    val ni = ny * gridW + nx
                     if (warm[ni] && !visited[ni]) {
                         visited[ni] = true
                         queue[tail++] = ni
@@ -116,8 +123,8 @@ object SceneAnalyzer {
             }
             if (tail > bestArea) {
                 bestArea = tail
-                bestX = sumX / tail / (W - 1)
-                bestY = sumY / tail / (H - 1)
+                bestX = sumX / tail / (gridW - 1)
+                bestY = sumY / tail / (gridH - 1)
             }
         }
 
@@ -143,14 +150,14 @@ object SceneAnalyzer {
                 var score = 0f
                 var samples = 0
                 for (step in 3..22) {
-                    val x = (px * (W - 1) + dx * step).roundToInt()
-                    val y = (py * (H - 1) + dy * step).roundToInt()
-                    if (x !in 2 until W - 2 || y !in 2 until H - 2) continue
-                    val x1 = (x + nx).roundToInt().coerceIn(0, W - 1)
-                    val y1 = (y + ny).roundToInt().coerceIn(0, H - 1)
-                    val x2 = (x - nx).roundToInt().coerceIn(0, W - 1)
-                    val y2 = (y - ny).roundToInt().coerceIn(0, H - 1)
-                    score += abs(gray[y1 * W + x1] - gray[y2 * W + x2])
+                    val x = (px * (gridW - 1) + dx * step).roundToInt()
+                    val y = (py * (gridH - 1) + dy * step).roundToInt()
+                    if (x !in 2 until gridW - 2 || y !in 2 until gridH - 2) continue
+                    val x1 = (x + nx).roundToInt().coerceIn(0, gridW - 1)
+                    val y1 = (y + ny).roundToInt().coerceIn(0, gridH - 1)
+                    val x2 = (x - nx).roundToInt().coerceIn(0, gridW - 1)
+                    val y2 = (y - ny).roundToInt().coerceIn(0, gridH - 1)
+                    score += abs(gray[y1 * gridW + x1] - gray[y2 * gridW + x2])
                     samples++
                 }
                 val normalized = if (samples > 0) score / samples else 0f
@@ -163,17 +170,17 @@ object SceneAnalyzer {
             hammerDetected = hammerConfidence >= 0.14f
             hammerAngle = bestAngle * 180f / Math.PI.toFloat()
             if (hammerDetected) {
-                hammerX = (px + cos(bestAngle) * 17f / (W - 1)).coerceIn(0f, 1f)
-                hammerY = (py + sin(bestAngle) * 17f / (H - 1)).coerceIn(0f, 1f)
+                hammerX = (px + cos(bestAngle) * 17f / (gridW - 1)).coerceIn(0f, 1f)
+                hammerY = (py + sin(bestAngle) * 17f / (gridH - 1)).coerceIn(0f, 1f)
             }
         }
 
         var platformDetected = false
         var platformY = 0f
         if (playerDetected) {
-            val playerPixelX = (px * (W - 1)).roundToInt()
-            val fromY = (py * (H - 1) + 2).roundToInt().coerceAtLeast(2)
-            val toY = (py * (H - 1) + 22).roundToInt().coerceAtMost(H - 2)
+            val playerPixelX = (px * (gridW - 1)).roundToInt()
+            val fromY = (py * (gridH - 1) + 2).roundToInt().coerceAtLeast(2)
+            val toY = (py * (gridH - 1) + 22).roundToInt().coerceAtMost(gridH - 2)
             var bestRun = 0
             var bestRow = -1
             for (y in fromY..toY) {
@@ -181,8 +188,8 @@ object SceneAnalyzer {
                 var longest = 0
                 var overlapsPlayer = false
                 var runStart = 0
-                for (x in 2 until W - 2) {
-                    val edge = abs(gray[(y + 1) * W + x] - gray[(y - 1) * W + x])
+                for (x in 2 until gridW - 2) {
+                    val edge = abs(gray[(y + 1) * gridW + x] - gray[(y - 1) * gridW + x])
                     if (edge > 0.13f) {
                         if (run == 0) runStart = x
                         run++
@@ -200,7 +207,7 @@ object SceneAnalyzer {
             }
             if (bestRow >= 0) {
                 platformDetected = true
-                platformY = bestRow.toFloat() / (H - 1)
+                platformY = bestRow.toFloat() / (gridH - 1)
             }
         }
 
