@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
 import com.climberai.capture.ClimberCaptureService
 import com.climberai.control.ClimberAccessibilityService
 import com.climberai.learning.TinyAgent
@@ -172,7 +173,7 @@ class MainActivity : Activity() {
         }
         page.addView(statsView, matchWrap())
 
-        addAction(page, "↗", "Exportar cerebro y experiencias", "Guarda una copia JSON antes de reinstalar o cambiar de APK.", blue) {
+        addAction(page, "↗", "Exportar progreso y preferencias", "Guarda la puntuación, nivel, apoyos aprendidos y la memoria heredada.", blue) {
             if (SessionState.isLearning(this)) toast("Pausa el aprendizaje desde la notificación antes de exportar.")
             else {
                 val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -183,7 +184,7 @@ class MainActivity : Activity() {
                 startActivityForResult(intent, exportRequestCode)
             }
         }
-        addAction(page, "↙", "Importar cerebro y experiencias", "Restaura una copia anterior de Climber AI.", accent) {
+        addAction(page, "↙", "Importar progreso y preferencias", "Restaura la puntuación y los apoyos que han funcionado.", accent) {
             if (SessionState.isLearning(this)) toast("Pausa el aprendizaje desde la notificación antes de importar.")
             else {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -387,10 +388,21 @@ class MainActivity : Activity() {
 
     private fun exportBackup(uri: Uri) {
         try {
-            val json = TinyAgent.exportBackup(this)
-            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(json) }
-                ?: throw IllegalStateException("No se pudo abrir el archivo de destino.")
-            toast("Copia JSON exportada correctamente.")
+            val prefs = SessionState.prefs(this)
+            val progress = JSONObject()
+                .put("score", prefs.getFloat(SessionState.CLIMB_TOTAL_SCORE, 0f).toDouble())
+                .put("level", prefs.getInt(SessionState.CLIMB_LEVEL, 1))
+                .put("best_height", prefs.getFloat(SessionState.CLIMB_BEST_HEIGHT, 0f).toDouble())
+                .put("support_bias", prefs.getString(SessionState.CLIMB_SUPPORT_BIAS, "") ?: "")
+                .put("last_score_label", prefs.getString(SessionState.CLIMB_LAST_SCORE_LABEL, "") ?: "")
+            val backup = JSONObject()
+                .put("format", "climber-ai-progress-v1")
+                .put("progress", progress)
+                .put("legacy_model", TinyAgent.exportBackup(this))
+            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
+                it.write(backup.toString(2))
+            } ?: throw IllegalStateException("No se pudo abrir el archivo de destino.")
+            toast("Progreso y preferencias exportados correctamente.")
         } catch (error: Exception) {
             toast("Error al exportar: ${error.message}")
         }
@@ -400,8 +412,25 @@ class MainActivity : Activity() {
         try {
             val json = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                 ?: throw IllegalStateException("No se pudo leer el archivo.")
-            TinyAgent.importBackup(this, json)
-            toast("Cerebro y experiencias restaurados.")
+            val root = JSONObject(json)
+            if (root.optString("format") == "climber-ai-progress-v1") {
+                val legacyModel = root.optString("legacy_model")
+                if (legacyModel.isNotBlank()) TinyAgent.importBackup(this, legacyModel)
+                val progress = root.optJSONObject("progress")
+                    ?: throw IllegalArgumentException("La copia no contiene datos de progresión.")
+                SessionState.prefs(this).edit()
+                    .putFloat(SessionState.CLIMB_TOTAL_SCORE, progress.optDouble("score", 0.0).toFloat())
+                    .putInt(SessionState.CLIMB_LEVEL, progress.optInt("level", 1))
+                    .putFloat(SessionState.CLIMB_BEST_HEIGHT, progress.optDouble("best_height", 0.0).toFloat())
+                    .putString(SessionState.CLIMB_SUPPORT_BIAS, progress.optString("support_bias", ""))
+                    .putString(SessionState.CLIMB_LAST_SCORE_LABEL, progress.optString("last_score_label", "Progreso importado"))
+                    .apply()
+                toast("Puntuación, nivel y preferencias de apoyos restaurados.")
+            } else {
+                // Backward compatibility with JSON backups created before progress tracking.
+                TinyAgent.importBackup(this, json)
+                toast("Memoria heredada restaurada. La progresión nueva se conserva aparte.")
+            }
         } catch (error: Exception) {
             toast("No se importó la copia: ${error.message}")
         }
