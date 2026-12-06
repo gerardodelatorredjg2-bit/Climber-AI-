@@ -40,6 +40,7 @@ class ClimberCaptureService : Service() {
         const val ACTION_STOP_CAPTURE = "com.climberai.STOP_CAPTURE"
         const val ACTION_START_COUNTDOWN = "com.climberai.START_COUNTDOWN"
         const val ACTION_CHECK_PENDING_START = "com.climberai.CHECK_PENDING_START"
+        const val ACTION_RELOAD_CLIMB_MEMORY = "com.climberai.RELOAD_CLIMB_MEMORY"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
 
@@ -62,6 +63,10 @@ class ClimberCaptureService : Service() {
 
         fun checkPendingStart(context: Context) {
             context.startService(Intent(context, ClimberCaptureService::class.java).setAction(ACTION_CHECK_PENDING_START))
+        }
+
+        fun reloadClimbingMemory(context: Context) {
+            context.startService(Intent(context, ClimberCaptureService::class.java).setAction(ACTION_RELOAD_CLIMB_MEMORY))
         }
 
         fun requestStop(context: Context, reason: String) {
@@ -113,6 +118,7 @@ class ClimberCaptureService : Service() {
             ACTION_REFRESH -> updateNotification()
             ACTION_START_COUNTDOWN -> beginStartCountdown()
             ACTION_CHECK_PENDING_START -> maybeActivatePendingLearning()
+            ACTION_RELOAD_CLIMB_MEMORY -> restorePlannerMemory()
         }
         return START_NOT_STICKY
     }
@@ -160,9 +166,7 @@ class ClimberCaptureService : Service() {
 
         SceneAnalyzer.reset()
         climbingPlanner.reset()
-        val sessionPrefs = SessionState.prefs(this)
-        climbingPlanner.restoreTotalScore(sessionPrefs.getFloat(SessionState.CLIMB_TOTAL_SCORE, 0f))
-        climbingPlanner.restoreSupportBias(sessionPrefs.getString(SessionState.CLIMB_SUPPORT_BIAS, null))
+        restorePlannerMemory()
         lastDecisionAt = 0L
 
         val displayMetrics = currentDisplayMetrics()
@@ -316,6 +320,17 @@ class ClimberCaptureService : Service() {
         climbingPlanner.reset()
         SceneAnalyzer.reset()
         updateNotification()
+    }
+
+    private fun restorePlannerMemory() {
+        val prefs = SessionState.prefs(this)
+        climbingPlanner.restoreTotalScore(prefs.getFloat(SessionState.CLIMB_TOTAL_SCORE, 0f))
+        climbingPlanner.restoreSupportBias(prefs.getString(SessionState.CLIMB_SUPPORT_BIAS, null))
+        climbingPlanner.restoreBestRelativeHeight(prefs.getFloat(SessionState.CLIMB_BEST_HEIGHT, 0f))
+        climbingPlanner.restoreLastOutcome(
+            prefs.getFloat(SessionState.CLIMB_LAST_SCORE, 0f),
+            prefs.getString(SessionState.CLIMB_LAST_SCORE_LABEL, null)
+        )
     }
 
     private fun processFrame(image: android.media.Image) {
