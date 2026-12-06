@@ -3,30 +3,55 @@ package com.climberai
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.climberai.capture.ClimberCaptureService
+import com.climberai.control.ClimberAccessibilityService
 import com.climberai.learning.TinyAgent
 
 class MainActivity : Activity() {
     private lateinit var statusView: TextView
+    private lateinit var visionView: TextView
+    private lateinit var statsView: TextView
     private val captureRequestCode = 7301
     private val exportRequestCode = 7303
     private val importRequestCode = 7304
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val refreshRunnable = object : Runnable {
+        override fun run() {
+            refreshStatus()
+            mainHandler.postDelayed(this, 1000L)
+        }
+    }
+
+    private val bg = 0xFF0B111A.toInt()
+    private val panel = 0xFF141F2B.toInt()
+    private val text = 0xFFF3F7FB.toInt()
+    private val muted = 0xFFA7B8C9.toInt()
+    private val accent = 0xFF4EE0C1.toInt()
+    private val blue = 0xFF70A7FF.toInt()
+    private val orange = 0xFFFFBB70.toInt()
+    private val red = 0xFFFF7B83.toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        window.decorView.systemUiVisibility = 0
         TinyAgent.initialize(this)
         buildScreen()
         requestNotificationPermissionIfNeeded()
@@ -35,54 +60,70 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        refreshStatus()
+        mainHandler.removeCallbacks(refreshRunnable)
+        mainHandler.post(refreshRunnable)
+    }
+
+    override fun onPause() {
+        mainHandler.removeCallbacks(refreshRunnable)
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(refreshRunnable)
+        super.onDestroy()
     }
 
     private fun buildScreen() {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(22), dp(20), dp(24))
-            setBackgroundColor(0xFF101820.toInt())
+            setPadding(dp(18), dp(20), dp(18), dp(28))
+            setBackgroundColor(bg)
         }
-        val scroll = ScrollView(this).apply { addView(page) }
+        val scroll = ScrollView(this).apply {
+            clipToPadding = false
+            isFillViewport = true
+            addView(page)
+        }
 
-        val title = TextView(this).apply {
-            text = "CLIMBER AI"
-            textSize = 28f
-            setTextColor(0xFFFFFFFF.toInt())
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
+            setPadding(dp(20), dp(24), dp(20), dp(22))
+            background = rounded(0xFF172D38.toInt(), accent, 24)
         }
-        page.addView(title, matchWrap())
-
-        val subtitle = TextView(this).apply {
-            text = "Aprendizaje local para Getting Over It"
-            textSize = 15f
-            setTextColor(0xFFB8C7D9.toInt())
+        hero.addView(label("CLIMBER", 13f, accent, true).apply { letterSpacing = 0.22f }, matchWrap())
+        hero.addView(label("AI", 42f, text, true).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(6), 0, dp(18))
-        }
-        page.addView(subtitle, matchWrap())
+            letterSpacing = 0.06f
+        }, matchWrap())
+        hero.addView(label("ENTRENADOR VISUAL PARA GETTING OVER IT", 11f, muted, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(3), 0, 0)
+        }, matchWrap())
+        page.addView(hero, matchWrap())
 
-        statusView = TextView(this).apply {
-            textSize = 14f
-            setTextColor(0xFFE7EDF4.toInt())
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            setBackgroundColor(0xFF1D2A35.toInt())
+        addSectionHeader(page, "CENTRO DE CONTROL", "Estado de permisos, juego y gestos")
+        statusView = label("Comprobando estado…", 13f, text, false).apply {
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            background = rounded(panel, 0xFF263747.toInt(), 18)
+            setLineSpacing(dp(4).toFloat(), 1.05f)
         }
         page.addView(statusView, matchWrap())
 
-        addButton(page, "1 · HABILITAR CONTROL TÁCTIL") {
+        addSectionHeader(page, "PONERLO A FUNCIONAR", "Sigue estos pasos en orden la primera vez")
+        addAction(page, "01", "Habilitar control táctil", "Activa el servicio de accesibilidad de Climber AI.", blue) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        addButton(page, "2 · ACTIVAR VISIÓN EN DIRECTO") {
+        addAction(page, "02", "Activar visión en directo", "Acepta la ventana de Android para compartir la pantalla.", accent) {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             startActivityForResult(manager.createScreenCaptureIntent(), captureRequestCode)
         }
-        addButton(page, "3 · DETECTAR JUEGO") {
+        addAction(page, "03", "Detectar Getting Over It", "Con el juego abierto, vuelve aquí y toca Detectar juego.", orange) {
             if (!isAccessibilityEnabled()) {
-                Toast.makeText(this, "Primero habilita el servicio de accesibilidad.", Toast.LENGTH_LONG).show()
+                toast("Primero habilita el servicio de accesibilidad.")
             } else if (!SessionState.isCaptureActive(this)) {
-                Toast.makeText(this, "Primero activa la visión en directo y acepta la captura de pantalla.", Toast.LENGTH_LONG).show()
+                toast("Primero activa la visión en directo y acepta la captura.")
             } else {
                 SessionState.prefs(this).edit()
                     .putBoolean(SessionState.AWAITING_TARGET, true)
@@ -90,17 +131,69 @@ class MainActivity : Activity() {
                     .putBoolean(SessionState.LEARNING, false)
                     .putString(SessionState.PENDING_PACKAGE, null)
                     .putString(SessionState.TARGET_PACKAGE, null)
-                    .putString(SessionState.STATUS, "Esperando que abras el juego…")
+                    .putString(SessionState.STATUS, "Esperando que abras Getting Over It…")
                     .apply()
-                Toast.makeText(this, "Ahora cambia directamente a Getting Over It. Confirma el paquete en la notificación antes de que pueda mover nada.", Toast.LENGTH_LONG).show()
                 ClimberCaptureService.refreshNotification(this)
-                refreshStatus()
+                toast("Vuelve al juego. Cuando aparezca en la notificación, pulsa «Confirmar juego».")
             }
         }
-        addButton(page, "4 · INICIAR DESDE LA NOTIFICACIÓN") {
-            Toast.makeText(this, "Para no salir del juego, vuelve a Getting Over It y pulsa «Aprender» en la notificación de Climber AI.", Toast.LENGTH_LONG).show()
+        addAction(page, "04", "Abrir Getting Over It", "Después de detectarlo, vuelve al juego desde aquí.", blue) {
+            val launch = packageManager.getLaunchIntentForPackage(ClimberAccessibilityService.EXPECTED_GAME_PACKAGE)
+            if (launch != null) startActivity(launch) else toast("No encuentro Getting Over It instalado con el paquete esperado.")
         }
-        addButton(page, "DETENER TODO") {
+
+        val notice = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(0xFF263126.toInt(), 0xFF566D50.toInt(), 16)
+        }
+        notice.addView(label("IMPORTANTE · INICIAR EL MOVIMIENTO", 12f, 0xFFB7F3A7.toInt(), true), matchWrap())
+        notice.addView(label(
+            "Cuando confirmes el juego en la notificación, vuelve a Getting Over It y pulsa «Aprender» en la notificación de Climber AI. No basta con pulsar New Game: el botón Aprender es el que activa los gestos.",
+            13f, text, false
+        ).apply { setPadding(0, dp(7), 0, 0); setLineSpacing(dp(3).toFloat(), 1.0f) }, matchWrap())
+        page.addView(notice, matchWrap().apply { topMargin = dp(10) })
+
+        addSectionHeader(page, "VISIÓN DEL JUEGO", "Estimaciones en directo mientras está aprendiendo")
+        visionView = label("Aún no hay análisis de escena.", 13f, text, false).apply {
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            background = rounded(panel, 0xFF263747.toInt(), 18)
+            setLineSpacing(dp(4).toFloat(), 1.05f)
+        }
+        page.addView(visionView, matchWrap())
+
+        addSectionHeader(page, "CEREBRO Y MEMORIA", "Aprendizaje local guardado en este teléfono")
+        statsView = label("Cargando estadísticas…", 13f, muted, false).apply {
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            background = rounded(panel, 0xFF263747.toInt(), 18)
+            setLineSpacing(dp(4).toFloat(), 1.05f)
+        }
+        page.addView(statsView, matchWrap())
+
+        addAction(page, "↗", "Exportar cerebro y experiencias", "Guarda una copia JSON antes de reinstalar o cambiar de APK.", blue) {
+            if (SessionState.isLearning(this)) toast("Pausa el aprendizaje desde la notificación antes de exportar.")
+            else {
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_TITLE, "climber-ai-backup.json")
+                }
+                startActivityForResult(intent, exportRequestCode)
+            }
+        }
+        addAction(page, "↙", "Importar cerebro y experiencias", "Restaura una copia anterior de Climber AI.", accent) {
+            if (SessionState.isLearning(this)) toast("Pausa el aprendizaje desde la notificación antes de importar.")
+            else {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivityForResult(intent, importRequestCode)
+            }
+        }
+
+        addAction(page, "Ⅱ", "Detener todo", "Detiene la captura, el aprendizaje y el control táctil.", red) {
             SessionState.prefs(this).edit()
                 .putBoolean(SessionState.AWAITING_TARGET, false)
                 .putBoolean(SessionState.LOCKED, false)
@@ -111,73 +204,91 @@ class MainActivity : Activity() {
                 .apply()
             ClimberCaptureService.requestStop(this, "Detenido por el usuario")
             refreshStatus()
+            toast("Climber AI detenido.")
         }
 
-        addButton(page, "EXPORTAR CEREBRO Y EXPERIENCIAS · JSON") {
-            if (SessionState.isLearning(this)) {
-                Toast.makeText(this, "Pausa el aprendizaje antes de exportar.", Toast.LENGTH_LONG).show()
-            } else {
-                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/json"
-                    putExtra(Intent.EXTRA_TITLE, "climber-ai-backup.json")
-                }
-                startActivityForResult(intent, exportRequestCode)
-            }
-        }
-        addButton(page, "IMPORTAR CEREBRO Y EXPERIENCIAS · JSON") {
-            if (SessionState.isLearning(this)) {
-                Toast.makeText(this, "Pausa el aprendizaje antes de importar.", Toast.LENGTH_LONG).show()
-            } else {
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/json"
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                startActivityForResult(intent, importRequestCode)
-            }
-        }
+        page.addView(label(
+            "Climber AI procesa características visuales dentro del teléfono. El detector actual usa heurísticas de color, bordes y movimiento; las etiquetas de personaje, martillo, apoyo, orientación y caída son estimaciones, no un modelo de visión entrenado con miles de capturas. Mantén el teléfono vigilado mientras prueba movimientos.",
+            11f, muted, false
+        ).apply { setPadding(dp(3), dp(20), dp(3), 0); setLineSpacing(dp(3).toFloat(), 1.0f) }, matchWrap())
 
-        val note = TextView(this).apply {
-            text = "SEGURIDAD Y COPIAS\nLa visión usa una cuadrícula espacial y cambios entre fotogramas; todavía no identifica objetos como una persona. No se guardan capturas. Exporta el cerebro a JSON antes de reinstalar o cambiar de versión. La copia incluye pesos, estadísticas y experiencias."
-            textSize = 13f
-            setTextColor(0xFFB8C7D9.toInt())
-            setPadding(0, dp(18), 0, 0)
-        }
-        page.addView(note, matchWrap())
         setContentView(scroll)
     }
 
-    private fun addButton(parent: LinearLayout, label: String, action: () -> Unit) {
-        val button = Button(this).apply {
-            text = label
-            textSize = 13f
-            isAllCaps = false
-            setOnClickListener { action() }
+    private fun addSectionHeader(parent: LinearLayout, title: String, subtitle: String) {
+        val block = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(22), dp(2), dp(9))
         }
-        val params = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(10) }
-        parent.addView(button, params)
+        block.addView(label(title, 14f, text, true), matchWrap())
+        block.addView(label(subtitle, 11f, muted, false).apply { setPadding(0, dp(3), 0, 0) }, matchWrap())
+        parent.addView(block, matchWrap())
+    }
+
+    private fun addAction(parent: LinearLayout, number: String, title: String, description: String, color: Int, action: () -> Unit) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(13), dp(12), dp(13), dp(12))
+            background = rounded(panel, 0xFF253545.toInt(), 16)
+            isClickable = true
+            isFocusable = true
+        }
+        val badge = TextView(this).apply {
+            this.text = number
+            textSize = 13f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(bg)
+            background = rounded(color, color, 12)
+        }
+        row.addView(badge, LinearLayout.LayoutParams(dp(42), dp(42)))
+        val copy = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(4), 0)
+        }
+        copy.addView(label(title, 14f, text, true), matchWrap())
+        copy.addView(label(description, 11f, muted, false).apply {
+            setPadding(0, dp(3), 0, 0)
+            setLineSpacing(dp(2).toFloat(), 1.0f)
+        }, matchWrap())
+        row.addView(copy, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(label("›", 26f, color, true).apply { gravity = Gravity.CENTER },
+            LinearLayout.LayoutParams(dp(24), ViewGroup.LayoutParams.WRAP_CONTENT))
+        row.setOnClickListener { action() }
+        parent.addView(row, matchWrap().apply { topMargin = dp(8) })
     }
 
     private fun refreshStatus() {
         if (!::statusView.isInitialized) return
-        val p = SessionState.prefs(this)
-        val pending = p.getString(SessionState.PENDING_PACKAGE, null)
+        val prefs = SessionState.prefs(this)
+        val pending = prefs.getString(SessionState.PENDING_PACKAGE, null)
         val target = SessionState.target(this)
         val stats = TinyAgent.stats(this)
+        val gestures = prefs.getInt(SessionState.GESTURE_COUNT, 0)
+        val lastGesture = prefs.getString(SessionState.LAST_GESTURE_RESULT, "todavía ninguno")
         statusView.text = buildString {
-            append("ESTADO: ").append(p.getString(SessionState.STATUS, "Listo")).append("\n")
-            append("Accesibilidad: ").append(if (isAccessibilityEnabled()) "ACTIVA" else "desactivada").append("\n")
-            append("Visión en directo: ").append(if (SessionState.isCaptureActive(this@MainActivity)) "ACTIVA" else "apagada").append("\n")
-            append("Juego pendiente: ").append(pending ?: "ninguno").append("\n")
-            append("Juego confirmado: ").append(target ?: "ninguno").append("\n")
-            append("Aprendizaje: ").append(if (SessionState.isLearning(this@MainActivity)) "ACTIVO" else "pausado").append("\n\n")
-            append("Experiencias guardadas: ").append(stats.experiences).append("\n")
-            append("Recompensa acumulada: ").append(stats.totalReward).append("\n")
-            append("Actualizaciones del modelo: ").append(stats.updates)
+            append("SESIÓN  ·  ").append(prefs.getString(SessionState.STATUS, "Lista")).append("\n")
+            append("Accesibilidad  ·  ").append(if (isAccessibilityEnabled()) "ACTIVA" else "FALTA ACTIVAR").append("\n")
+            append("Captura de pantalla  ·  ").append(if (SessionState.isCaptureActive(this@MainActivity)) "ACTIVA" else "INACTIVA").append("\n")
+            append("Juego detectado  ·  ").append(pending ?: target ?: "todavía no").append("\n")
+            append("Aprendizaje  ·  ").append(if (SessionState.isLearning(this@MainActivity)) "EN MARCHA" else "PAUSADO").append("\n")
+            append("Gestos enviados  ·  ").append(gestures).append("\n")
+            append("Último gesto  ·  ").append(lastGesture)
+        }
+        visionView.text = buildString {
+            append(prefs.getString(SessionState.SCENE_STATUS, "Aún no hay análisis de escena.")).append("\n\n")
+            append("Personaje  ·  ").append(prefs.getString(SessionState.SCENE_PLAYER, "sin datos")).append("\n")
+            append("Martillo  ·  ").append(prefs.getString(SessionState.SCENE_HAMMER, "sin datos")).append("\n")
+            append("Plataformas / bordes  ·  ").append(prefs.getString(SessionState.SCENE_SUPPORT, "sin datos")).append("\n")
+            append("Orientación  ·  ").append(prefs.getString(SessionState.SCENE_ORIENTATION, "sin datos")).append("\n")
+            append("Última recompensa automática  ·  ").append(prefs.getFloat(SessionState.SCENE_REWARD, 0f))
+        }
+        statsView.text = buildString {
+            append("Experiencias guardadas  ·  ").append(stats.experiences).append("\n")
+            append("Actualizaciones del modelo  ·  ").append(stats.updates).append("\n")
+            append("Recompensa acumulada  ·  ").append("%.2f".format(stats.totalReward)).append("\n")
+            append("Fotogramas analizados  ·  ").append(prefs.getInt(SessionState.FRAME_COUNT, 0))
         }
     }
 
@@ -189,19 +300,47 @@ class MainActivity : Activity() {
         return splitter.any { it.equals(expected, ignoreCase = true) }
     }
 
+    private fun label(value: String, size: Float, color: Int, bold: Boolean): TextView {
+        return TextView(this).apply {
+            this.text = value
+            textSize = size
+            setTextColor(color)
+            typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+        }
+    }
+
+    private fun rounded(color: Int, stroke: Int, radius: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+            setStroke(dp(1), stroke)
+        }
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    private fun matchWrap() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT
+    )
+
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode == RESULT_OK && data?.data != null) {
+        if (requestCode == captureRequestCode) {
+            if (resultCode == RESULT_OK && data != null) {
+                ClimberCaptureService.startCapture(this, resultCode, data)
+                SessionState.prefs(this).edit().putString(SessionState.STATUS, "Iniciando visión en directo").apply()
+                toast("Visión activada. Ahora detecta el juego.")
+            } else toast("No se concedió el permiso de captura.")
+        } else if (resultCode == RESULT_OK && data?.data != null) {
             when (requestCode) {
                 exportRequestCode -> exportBackup(data.data!!)
                 importRequestCode -> importBackup(data.data!!)
             }
-        }
-        if (requestCode == captureRequestCode && resultCode == RESULT_OK && data != null) {
-            ClimberCaptureService.startCapture(this, resultCode, data)
-            Toast.makeText(this, "Visión activada. Ahora detecta el juego.", Toast.LENGTH_LONG).show()
-            SessionState.prefs(this).edit().putString(SessionState.STATUS, "Iniciando visión en directo").apply()
         }
         refreshStatus()
     }
@@ -211,9 +350,9 @@ class MainActivity : Activity() {
             val json = TinyAgent.exportBackup(this)
             contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(json) }
                 ?: throw IllegalStateException("No se pudo abrir el archivo de destino.")
-            Toast.makeText(this, "Copia JSON exportada correctamente.", Toast.LENGTH_LONG).show()
+            toast("Copia JSON exportada correctamente.")
         } catch (error: Exception) {
-            Toast.makeText(this, "Error al exportar: ${error.message}", Toast.LENGTH_LONG).show()
+            toast("Error al exportar: \${error.message}")
         }
     }
 
@@ -222,9 +361,9 @@ class MainActivity : Activity() {
             val json = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                 ?: throw IllegalStateException("No se pudo leer el archivo.")
             TinyAgent.importBackup(this, json)
-            Toast.makeText(this, "Cerebro y experiencias restaurados.", Toast.LENGTH_LONG).show()
+            toast("Cerebro y experiencias restaurados.")
         } catch (error: Exception) {
-            Toast.makeText(this, "No se importó la copia: ${error.message}", Toast.LENGTH_LONG).show()
+            toast("No se importó la copia: \${error.message}")
         }
     }
 
@@ -235,10 +374,4 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7302)
         }
     }
-
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-    private fun matchWrap() = LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.WRAP_CONTENT
-    )
 }
