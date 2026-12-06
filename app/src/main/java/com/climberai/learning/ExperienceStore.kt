@@ -11,7 +11,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class ExperienceStore(context: Context) :
-    SQLiteOpenHelper(context, "climber_experiences.db", null, 1) {
+    SQLiteOpenHelper(context, "climber_experiences_v2.db", null, 1) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
