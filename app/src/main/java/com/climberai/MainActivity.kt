@@ -279,12 +279,15 @@ class MainActivity : Activity() {
         val captureSize = prefs.getString(SessionState.CAPTURE_SIZE, "sin datos")
         val activeWindow = prefs.getString(SessionState.ACTIVE_WINDOW_PACKAGE, "sin comprobar")
         val lastAccessibilityPackage = prefs.getString(SessionState.LAST_ACCESSIBILITY_PACKAGE, "sin eventos")
+        val lastForegroundApp = prefs.getString(SessionState.LAST_FOREGROUND_APP, "sin datos")
         val accessibilityEvents = prefs.getInt(SessionState.ACCESSIBILITY_EVENT_COUNT, 0)
         val learningStatus = when {
             !SessionState.isLearning(this) -> "PAUSADO"
-            target != null && activeWindow != "sin comprobar" && activeWindow != "no disponible" && activeWindow != target ->
-                "ESPERANDO A QUE VUELVAS AL JUEGO"
-            else -> "EN MARCHA"
+            activeWindow == "com.android.systemui" -> "PAUSADO · PANEL DE ANDROID DELANTE"
+            activeWindow == target || (activeWindow?.startsWith("sin raíz activa") == true && lastForegroundApp == target) ->
+                "EN MARCHA"
+            activeWindow != "sin comprobar" && activeWindow != "no disponible" -> "ESPERANDO · $activeWindow"
+            else -> "EN MARCHA · VENTANA PENDIENTE DE VERIFICAR"
         }
         statusView.text = buildString {
             append("SESIÓN  ·  ").append(prefs.getString(SessionState.STATUS, "Lista")).append("\n")
@@ -292,6 +295,7 @@ class MainActivity : Activity() {
             append("Captura de pantalla  ·  ").append(if (SessionState.isCaptureActive(this@MainActivity)) "ACTIVA" else "INACTIVA").append("\n")
             append("Tamaño de captura  ·  ").append(captureSize).append("\n")
             append("Ventana realmente activa  ·  ").append(activeWindow).append("\n")
+            append("Última aplicación real (sin cortina Android)  ·  ").append(lastForegroundApp).append("\n")
             append("Último evento de accesibilidad  ·  ").append(lastAccessibilityPackage).append("\n")
             append("Eventos de accesibilidad  ·  ").append(accessibilityEvents).append("\n")
             append("Juego detectado  ·  ").append(pending ?: target ?: "todavía no").append("\n")
