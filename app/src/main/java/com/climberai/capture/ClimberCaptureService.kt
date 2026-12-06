@@ -35,6 +35,8 @@ class ClimberCaptureService : Service() {
         const val ACTION_START_CAPTURE = "com.climberai.START_CAPTURE"
         const val ACTION_REFRESH = "com.climberai.REFRESH_NOTIFICATION"
         const val ACTION_STOP_CAPTURE = "com.climberai.STOP_CAPTURE"
+        const val ACTION_START_COUNTDOWN = "com.climberai.START_COUNTDOWN"
+        const val ACTION_CHECK_PENDING_START = "com.climberai.CHECK_PENDING_START"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
 
@@ -51,9 +53,20 @@ class ClimberCaptureService : Service() {
             context.startService(Intent(context, ClimberCaptureService::class.java).setAction(ACTION_REFRESH))
         }
 
+        fun startCountdown(context: Context) {
+            context.startService(Intent(context, ClimberCaptureService::class.java).setAction(ACTION_START_COUNTDOWN))
+        }
+
+        fun checkPendingStart(context: Context) {
+            context.startService(Intent(context, ClimberCaptureService::class.java).setAction(ACTION_CHECK_PENDING_START))
+        }
+
         fun requestStop(context: Context, reason: String) {
             SessionState.prefs(context).edit()
                 .putBoolean(SessionState.LEARNING, false)
+                .putBoolean(SessionState.START_PENDING, false)
+                .putBoolean(SessionState.COUNTDOWN_DONE, false)
+                .putInt(SessionState.COUNTDOWN_REMAINING, 0)
                 .putBoolean(SessionState.LOCKED, false)
                 .putBoolean(SessionState.CAPTURE_ACTIVE, false)
                 .putString(SessionState.STATUS, reason)
@@ -68,6 +81,9 @@ class ClimberCaptureService : Service() {
     private var worker: HandlerThread? = null
     private var workerHandler: Handler? = null
     private var lastDecisionAt = 0L
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var countdownRemaining = 3
+    private var countdownRunnable: Runnable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -76,6 +92,8 @@ class ClimberCaptureService : Service() {
             ACTION_START_CAPTURE -> beginCapture(intent)
             ACTION_STOP_CAPTURE -> stopCapture()
             ACTION_REFRESH -> updateNotification()
+            ACTION_START_COUNTDOWN -> beginStartCountdown()
+            ACTION_CHECK_PENDING_START -> maybeActivatePendingLearning()
         }
         return START_NOT_STICKY
     }
@@ -142,6 +160,57 @@ class ClimberCaptureService : Service() {
         SessionState.prefs(this).edit()
             .putBoolean(SessionState.CAPTURE_ACTIVE, true)
             .putString(SessionState.STATUS, "Visión en directo activa")
+            .apply()
+        updateNotification()
+    }
+
+    private fun beginStartCountdown() {
+        countdownRunnable?.let { mainHandler.removeCallbacks(it) }
+        countdownRemaining = 3
+        runCountdownStep()
+    }
+
+    private fun runCountdownStep() {
+        val prefs = SessionState.prefs(this)
+        if (!prefs.getBoolean(SessionState.LOCKED, false) ||
+            !prefs.getBoolean(SessionState.START_PENDING, false)
+        ) return
+
+        if (countdownRemaining > 0) {
+            prefs.edit()
+                .putInt(SessionState.COUNTDOWN_REMAINING, countdownRemaining)
+                .putString(SessionState.STATUS, "Cuenta atrás: $countdownRemaining…")
+                .apply()
+            updateNotification()
+            countdownRemaining--
+            countdownRunnable = Runnable { runCountdownStep() }
+            mainHandler.postDelayed(countdownRunnable!!, 1000L)
+        } else {
+            prefs.edit()
+                .putInt(SessionState.COUNTDOWN_REMAINING, 0)
+                .putBoolean(SessionState.COUNTDOWN_DONE, true)
+                .putString(SessionState.STATUS, "3, 2, 1… Cuenta atrás terminada. Esperando a que el juego esté en primer plano.")
+                .apply()
+            updateNotification()
+            maybeActivatePendingLearning()
+        }
+    }
+
+    private fun maybeActivatePendingLearning() {
+        val prefs = SessionState.prefs(this)
+        if (!prefs.getBoolean(SessionState.LOCKED, false) ||
+            !prefs.getBoolean(SessionState.START_PENDING, false) ||
+            !prefs.getBoolean(SessionState.COUNTDOWN_DONE, false)
+        ) return
+
+        // Never start while the notification shade or another app is still in front.
+        if (!ClimberAccessibilityService.isGameForeground()) return
+
+        prefs.edit()
+            .putBoolean(SessionState.START_PENDING, false)
+            .putBoolean(SessionState.LEARNING, true)
+            .putString(SessionState.STATUS, "Getting Over It en primer plano: aprendizaje activo.")
+            .putString(SessionState.LAST_GESTURE_RESULT, "inicio seguro completado; esperando el primer gesto")
             .apply()
         updateNotification()
     }
@@ -236,6 +305,7 @@ class ClimberCaptureService : Service() {
             .setContentText(
                 when {
                     pending != null -> "Detectado $pending · confirma para desbloquear"
+                    locked && prefs.getBoolean(SessionState.START_PENDING, false) -> status
                     locked && learning -> "Aprendiendo en $target"
                     locked -> "Juego bloqueado: $target · aprendizaje pausado"
                     else -> status
@@ -249,6 +319,8 @@ class ClimberCaptureService : Service() {
         if (pending != null) {
             builder.addAction(action("Confirmar juego", AgentActionReceiver.ACTION_CONFIRM_TARGET, 2))
             builder.addAction(action("Cancelar", AgentActionReceiver.ACTION_CANCEL_TARGET, 3))
+        } else if (locked && prefs.getBoolean(SessionState.START_PENDING, false)) {
+            // Keep the startup countdown unskippable; only the stop action remains available.
         } else if (locked) {
             builder.addAction(action("+1 progreso", AgentActionReceiver.ACTION_REWARD, 4))
             builder.addAction(action("-1 caída", AgentActionReceiver.ACTION_PENALTY, 5))
@@ -299,6 +371,8 @@ class ClimberCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        countdownRunnable?.let { mainHandler.removeCallbacks(it) }
+        countdownRunnable = null
         stopProjection()
         super.onDestroy()
     }
