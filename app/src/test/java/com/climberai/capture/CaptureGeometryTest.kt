@@ -20,7 +20,7 @@ class CaptureGeometryTest {
         assertEquals(CaptureGeometry.Size(360, 640), CaptureGeometry.scaledSize(360, 640))
     }
 
-    @Test fun analysisCadenceIsHalfSecond() {
+    @Test fun analysisCadenceIsEvery250Milliseconds() {
         assertEquals(250L, FrameCadence.ANALYSIS_INTERVAL_MS)
     }
 }
