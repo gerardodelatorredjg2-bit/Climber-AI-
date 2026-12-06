@@ -163,7 +163,7 @@ class ClimberCaptureService : Service() {
                 "detectado · " + (analysis.playerConfidence * 100).toInt() + "% · x=" + (analysis.playerX * 100).toInt() + " y=" + (analysis.playerY * 100).toInt()
             } else "buscando"
             val hammer = if (analysis.hammerDetected) {
-                "estimado · " + (analysis.hammerConfidence * 100).toInt() + "% · " + analysis.hammerAngle.toInt() + "°"
+                "estimado · " + (analysis.hammerConfidence * 100).toInt() + "% · " + analysis.hammerAngle.toInt() + "° · x=" + (analysis.hammerX * 100).toInt() + " y=" + (analysis.hammerY * 100).toInt()
             } else "sin confirmar"
             val support = if (analysis.platformDetected) {
                 "plataforma estimada · y=" + (analysis.platformY * 100).toInt() + "%"
@@ -182,7 +182,8 @@ class ClimberCaptureService : Service() {
 
         val features = try { FrameEncoder.encode(image) } catch (_: Exception) { return }
         val action = TinyAgent.initialize(this).chooseAction(features)
-        val dispatched = ClimberAccessibilityService.performLearnedAction(action)
+        val trackedHammer = analysis?.takeIf { it.hammerDetected && it.hammerConfidence >= 0.30f }
+        val dispatched = ClimberAccessibilityService.performLearnedAction(action, trackedHammer?.hammerX, trackedHammer?.hammerY)
         if (!dispatched) {
             SessionState.prefs(this).edit()
                 .putString(SessionState.LAST_GESTURE_RESULT, "orden no enviada: revisa el juego en primer plano")
