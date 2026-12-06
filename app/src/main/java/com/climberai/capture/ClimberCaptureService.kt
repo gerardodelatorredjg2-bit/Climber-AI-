@@ -138,9 +138,9 @@ class ClimberCaptureService : Service() {
 
         activeProjection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
-                // A deliberate stop must keep its original status instead of being reported as
-                // an unexpected Android cancellation.
-                if (stopping) return
+                // Ignore a callback from an older projection being replaced, and preserve
+                // explicit stop reasons from the app's own stop action.
+                if (stopping || projection !== activeProjection) return
                 SessionState.prefs(this@ClimberCaptureService).edit()
                     .putBoolean(SessionState.AWAITING_TARGET, false)
                     .putBoolean(SessionState.LEARNING, false)
