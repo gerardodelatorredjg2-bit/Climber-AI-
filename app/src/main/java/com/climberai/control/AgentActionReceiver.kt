@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import com.climberai.SessionState
 import com.climberai.capture.ClimberCaptureService
-import com.climberai.learning.TinyAgent
 
 class AgentActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
@@ -40,34 +39,6 @@ class AgentActionReceiver : BroadcastReceiver() {
                     .putInt(SessionState.COUNTDOWN_REMAINING, 0)
                     .putString(SessionState.STATUS, "Detección cancelada")
                     .apply()
-                ClimberCaptureService.refreshNotification(context)
-            }
-            ACTION_REWARD -> {
-                if (SessionState.isLocked(context)) {
-                    val before = TinyAgent.stats(context).updates
-                    TinyAgent.reward(context, 1f)
-                    val after = TinyAgent.stats(context).updates
-                    if (after == before) {
-                        prefs.edit().putString(
-                            SessionState.STATUS,
-                            "No se aplicó el punto: todavía no hay un gesto completado que evaluar."
-                        ).apply()
-                    }
-                }
-                ClimberCaptureService.refreshNotification(context)
-            }
-            ACTION_PENALTY -> {
-                if (SessionState.isLocked(context)) {
-                    val before = TinyAgent.stats(context).updates
-                    TinyAgent.reward(context, -1f)
-                    val after = TinyAgent.stats(context).updates
-                    if (after == before) {
-                        prefs.edit().putString(
-                            SessionState.STATUS,
-                            "No se aplicó la penalización: todavía no hay un gesto completado que evaluar."
-                        ).apply()
-                    }
-                }
                 ClimberCaptureService.refreshNotification(context)
             }
             ACTION_START_LEARNING -> {
@@ -108,8 +79,6 @@ class AgentActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_CONFIRM_TARGET = "com.climberai.CONFIRM_TARGET"
         const val ACTION_CANCEL_TARGET = "com.climberai.CANCEL_TARGET"
-        const val ACTION_REWARD = "com.climberai.REWARD"
-        const val ACTION_PENALTY = "com.climberai.PENALTY"
         const val ACTION_START_LEARNING = "com.climberai.START_LEARNING"
         const val ACTION_PAUSE = "com.climberai.PAUSE"
         const val ACTION_STOP = "com.climberai.STOP"
