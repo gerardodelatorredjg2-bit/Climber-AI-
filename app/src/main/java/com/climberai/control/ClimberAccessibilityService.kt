@@ -51,6 +51,7 @@ class ClimberAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var videoSequence: List<VideoPointerPoint>? = null
     private var videoSequenceIndex = 1
+    private var videoLastPointIndex = 0
     private var videoStroke: GestureDescription.StrokeDescription? = null
     private var videoSequenceRunning = false
     private var videoStopRequested = false
@@ -206,6 +207,7 @@ class ClimberAccessibilityService : AccessibilityService() {
 
         videoSequence = points
         videoSequenceIndex = 1
+        videoLastPointIndex = 0
         videoStroke = null
         videoStopRequested = false
         videoSequenceRunning = true
@@ -281,6 +283,7 @@ class ClimberAccessibilityService : AccessibilityService() {
             object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     videoStroke = stroke
+                    videoLastPointIndex = videoSequenceIndex
                     prefs.edit()
                         .putInt(SessionState.VIDEO_PLAYBACK_PROGRESS, videoSequenceIndex)
                         .putInt(SessionState.COMPLETED_GESTURES, prefs.getInt(SessionState.COMPLETED_GESTURES, 0) + 1)
@@ -344,7 +347,7 @@ class ClimberAccessibilityService : AccessibilityService() {
         val previous = videoStroke
         if (Build.VERSION.SDK_INT >= 26 && previous != null && previous.willContinue()) {
             val points = videoSequence
-            val currentIndex = (videoSequenceIndex - 1).coerceIn(0, (points?.lastIndex ?: 0))
+            val currentIndex = videoLastPointIndex.coerceIn(0, (points?.lastIndex ?: 0))
             val point = points?.getOrNull(currentIndex)
             if (point != null) {
                 val metrics = DisplayMetrics()
@@ -503,12 +506,14 @@ class ClimberAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        requestStopVideoSequence()
         SessionState.prefs(this).edit()
             .putString(SessionState.LAST_GESTURE_RESULT, "servicio de accesibilidad interrumpido")
             .apply()
     }
 
     override fun onDestroy() {
+        requestStopVideoSequence()
         gestureInFlight = false
         TinyAgent.discardPendingDecision(this)
         if (activeService === this) activeService = null
