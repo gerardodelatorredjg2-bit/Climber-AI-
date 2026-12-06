@@ -112,6 +112,25 @@ class ClimbingPlanner {
     }
 
     @Synchronized
+    fun restoreSupportBias(encoded: String?) {
+        supportKindBias.clear()
+        encoded.orEmpty().split(';').forEach { item ->
+            val parts = item.split('=', limit = 2)
+            if (parts.size == 2 && parts[0] in setOf("tree", "branch", "wood", "rock")) {
+                val value = parts[1].toFloatOrNull()
+                if (value != null && value.isFinite()) {
+                    supportKindBias[parts[0]] = value.coerceIn(-0.5f, 0.5f)
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    fun exportSupportBias(): String = supportKindBias.entries
+        .sortedBy { it.key }
+        .joinToString(";") { "${it.key}=${it.value}" }
+
+    @Synchronized
     fun next(observation: ClimbObservation, now: Long): PlannedTouch? {
         if (observation.fallDetected) {
             if (phase != Phase.SEEK_SUPPORT) {
@@ -377,6 +396,7 @@ class ClimbingPlanner {
                 if (side == preferredSide) score -= 0.025f else score += 0.012f
                 when (point.kind) {
                     "tree" -> score -= 0.035f
+                    "branch" -> score -= 0.045f
                     "wood" -> score -= 0.020f
                 }
                 if (recentlyTried) score += 0.30f
