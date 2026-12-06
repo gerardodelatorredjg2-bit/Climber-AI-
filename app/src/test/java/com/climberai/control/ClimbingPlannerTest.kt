@@ -68,8 +68,8 @@ class ClimbingPlannerTest {
         assertTrue(!release.keepTouch)
 
         planner.next(observation(listOf(support), relativeHeight = 0.11f), 3000L)
-        assertEquals(1, planner.stats().second)
-        assertEquals(1, planner.stats().first)
+        assertEquals(1, planner.stats().successfulMoves)
+        assertEquals(1, planner.stats().attempts)
     }
 
     @Test fun pullUsesShortArcAroundTheSupportRatherThanOnlyMovingDown() {
@@ -100,7 +100,7 @@ class ClimbingPlannerTest {
         planner.next(scene, 1600L)
         planner.next(scene, 2400L)
         planner.next(scene, 3000L)
-        assertEquals(1, planner.stats().third)
+        assertEquals(1, planner.stats().failedAttempts)
 
         val second = planner.next(scene, 4000L)!!
         assertEquals(left.x, second.toX, 0.0001f)
@@ -117,7 +117,7 @@ class ClimbingPlannerTest {
         planner.next(scene, 2400L)
         planner.next(observation(listOf(support), fall = true), 3000L)
 
-        assertEquals(1, planner.stats().third)
+        assertEquals(1, planner.stats().failedAttempts)
         assertEquals("BUSCAR APOYO", planner.phase())
     }
 }
