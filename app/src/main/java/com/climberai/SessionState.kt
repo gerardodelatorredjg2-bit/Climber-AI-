@@ -17,7 +17,11 @@ object SessionState {
     const val SCENE_SUPPORT = "scene_support"
     const val SCENE_ORIENTATION = "scene_orientation"
     const val SCENE_REWARD = "scene_reward"
+    // GESTURE_COUNT counts gestures accepted by Android, not player movement.
     const val GESTURE_COUNT = "gesture_count"
+    const val COMPLETED_GESTURES = "completed_gestures"
+    const val CANCELLED_GESTURES = "cancelled_gestures"
+    const val LAST_GESTURE_COORDS = "last_gesture_coords"
     const val LAST_GESTURE_RESULT = "last_gesture_result"
     const val LAST_GESTURE_AT = "last_gesture_at"
     const val FRAME_COUNT = "frame_count"
