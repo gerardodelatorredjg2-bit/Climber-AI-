@@ -24,12 +24,14 @@ data class AgentStats(
  */
 class TinyAgent private constructor(context: Context) {
     companion object {
-        private const val PREFS = "climber_model"
-        private const val WEIGHTS_KEY = "neural_weights_v3"
+        // Start a clean learning generation. The previous versions could train on gestures
+        // that were never sent, so their model and memory are left untouched but not reused.
+        private const val PREFS = "climber_model_v4"
+        private const val WEIGHTS_KEY = "neural_weights_v4"
         private const val INTERMEDIATE_WEIGHTS_KEY = "neural_weights_v2"
         private const val LEGACY_WEIGHTS_KEY = "neural_weights_v1"
-        private const val UPDATES_KEY = "updates"
-        private const val REWARD_KEY = "total_reward"
+        private const val UPDATES_KEY = "updates_v4"
+        private const val REWARD_KEY = "total_reward_v4"
         private const val INPUTS = FrameEncoder.FEATURE_COUNT
         private const val HIDDEN = 24
         private const val ACTIONS = 8
