@@ -20,6 +20,9 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.view.Display
+import android.view.WindowManager
 import android.content.pm.ServiceInfo
 import com.climberai.MainActivity
 import com.climberai.SessionState
@@ -85,6 +88,21 @@ class ClimberCaptureService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var countdownRemaining = 3
     private var countdownRunnable: Runnable? = null
+    private var captureWidth = 0
+    private var captureHeight = 0
+    private var displayManager: DisplayManager? = null
+    private var displayListenerRegistered = false
+    private var stopping = false
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) {
+                mainHandler.post { resizeCaptureForCurrentDisplay() }
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -100,6 +118,7 @@ class ClimberCaptureService : Service() {
     }
 
     private fun beginCapture(intent: Intent) {
+        stopping = false
         createNotificationChannel()
         startAsForeground(buildNotification())
         if (projection != null) stopProjection()
@@ -121,10 +140,14 @@ class ClimberCaptureService : Service() {
             override fun onStop() {
                 SessionState.prefs(this@ClimberCaptureService).edit()
                     .putBoolean(SessionState.LEARNING, false)
+                    .putBoolean(SessionState.START_PENDING, false)
+                    .putBoolean(SessionState.COUNTDOWN_DONE, false)
+                    .putInt(SessionState.COUNTDOWN_REMAINING, 0)
                     .putBoolean(SessionState.LOCKED, false)
                     .putBoolean(SessionState.CAPTURE_ACTIVE, false)
-                    .putString(SessionState.STATUS, "Android detuvo la captura de pantalla.")
+                    .putString(SessionState.STATUS, "Android detuvo la captura de pantalla. Pulsa «Activar visión» para autorizarla otra vez.")
                     .apply()
+                projection = null
                 stopCapture()
             }
         }, Handler(mainLooper))
@@ -133,36 +156,92 @@ class ClimberCaptureService : Service() {
         SceneAnalyzer.reset()
         lastDecisionAt = 0L
 
-        val density = resources.displayMetrics.densityDpi
-        val fullWidth = resources.displayMetrics.widthPixels
-        val fullHeight = resources.displayMetrics.heightPixels
-        val width = (fullWidth / 2).coerceAtLeast(240)
-        val height = (fullHeight / 2).coerceAtLeast(240)
+        val displayMetrics = currentDisplayMetrics()
+        val size = CaptureGeometry.scaledSize(displayMetrics.widthPixels, displayMetrics.heightPixels)
 
         worker = HandlerThread("ClimberVision").also { it.start() }
         workerHandler = Handler(worker!!.looper)
-        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2).also { reader ->
-            reader.setOnImageAvailableListener({ source ->
-                val image = try { source.acquireLatestImage() } catch (_: Exception) { null }
-                if (image != null) image.use { frame -> processFrame(frame) }
-            }, workerHandler)
-        }
+        captureWidth = size.width
+        captureHeight = size.height
+        imageReader = createImageReader(captureWidth, captureHeight)
 
         virtualDisplay = activeProjection.createVirtualDisplay(
             "Climber AI live screen",
-            width,
-            height,
-            density,
+            captureWidth,
+            captureHeight,
+            displayMetrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader!!.surface,
             null,
             workerHandler
         )
+        displayManager = getSystemService(DISPLAY_SERVICE) as DisplayManager
+        if (!displayListenerRegistered) {
+            displayManager?.registerDisplayListener(displayListener, mainHandler)
+            displayListenerRegistered = true
+        }
         SessionState.prefs(this).edit()
             .putBoolean(SessionState.CAPTURE_ACTIVE, true)
-            .putString(SessionState.STATUS, "Visión en directo activa")
+            .putString(SessionState.CAPTURE_SIZE, "${captureWidth}×${captureHeight} (${CaptureGeometry.orientationLabel(captureWidth, captureHeight)})")
+            .putString(SessionState.STATUS, "Visión en directo activa · ${CaptureGeometry.orientationLabel(captureWidth, captureHeight)}")
             .apply()
         updateNotification()
+    }
+
+    private fun currentDisplayMetrics(): DisplayMetrics {
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
+        return metrics
+    }
+
+    private fun createImageReader(width: Int, height: Int): ImageReader {
+        return ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3).also { reader ->
+            reader.setOnImageAvailableListener({ source ->
+                val image = try { source.acquireLatestImage() } catch (_: Exception) { null }
+                if (image != null) image.use { frame -> processFrame(frame) }
+            }, workerHandler)
+        }
+    }
+
+    /** Rebuild the buffer when the user rotates from the app's portrait UI into the landscape game. */
+    private fun resizeCaptureForCurrentDisplay() {
+        if (projection == null || virtualDisplay == null || workerHandler == null) return
+        val metrics = try { currentDisplayMetrics() } catch (_: Exception) { return }
+        val size = CaptureGeometry.scaledSize(metrics.widthPixels, metrics.heightPixels)
+        if (size.width == captureWidth && size.height == captureHeight) return
+
+        val replacement = try {
+            createImageReader(size.width, size.height)
+        } catch (error: Exception) {
+            SessionState.prefs(this).edit()
+                .putString(SessionState.STATUS, "No se pudo redimensionar la captura: ${error.message}")
+                .apply()
+            return
+        }
+        val previous = imageReader
+        try {
+            virtualDisplay?.resize(size.width, size.height, metrics.densityDpi)
+            virtualDisplay?.setSurface(replacement.surface)
+            imageReader = replacement
+            captureWidth = size.width
+            captureHeight = size.height
+            previous?.setOnImageAvailableListener(null, null)
+            previous?.close()
+            FrameEncoder.reset()
+            SceneAnalyzer.reset()
+            lastDecisionAt = 0L
+            SessionState.prefs(this).edit()
+                .putString(SessionState.CAPTURE_SIZE, "${captureWidth}×${captureHeight} (${CaptureGeometry.orientationLabel(captureWidth, captureHeight)})")
+                .putString(SessionState.STATUS, "Captura ajustada a ${CaptureGeometry.orientationLabel(captureWidth, captureHeight)}")
+                .apply()
+            updateNotification()
+        } catch (error: Exception) {
+            try { replacement.setOnImageAvailableListener(null, null); replacement.close() } catch (_: Exception) {}
+            SessionState.prefs(this).edit()
+                .putString(SessionState.STATUS, "Error al cambiar orientación de captura: ${error.message}")
+                .apply()
+        }
     }
 
     private fun beginStartCountdown() {
@@ -219,7 +298,8 @@ class ClimberCaptureService : Service() {
     private fun processFrame(image: android.media.Image) {
         if (!SessionState.isLocked(this) ||
             !SessionState.isLearning(this) ||
-            !ClimberAccessibilityService.isGameForeground()
+            !ClimberAccessibilityService.isGameForeground() ||
+            ClimberAccessibilityService.isGestureInFlight()
         ) return
 
         val now = SystemClock.elapsedRealtime()
@@ -252,11 +332,13 @@ class ClimberCaptureService : Service() {
 
         val features = try { FrameEncoder.encode(image) } catch (_: Exception) { return }
         val action = TinyAgent.initialize(this).chooseAction(features)
-        val trackedHammer = analysis?.takeIf { it.hammerDetected && it.hammerConfidence >= 0.30f }
-        val dispatched = ClimberAccessibilityService.performLearnedAction(action, trackedHammer?.hammerX, trackedHammer?.hammerY)
+        // The heuristic hammer-tip detector is not reliable enough to place touches yet.
+        // On the known opening scene, 50%,68% is near the visible hammer head.
+        val dispatched = ClimberAccessibilityService.performLearnedAction(action)
         if (!dispatched) {
+            TinyAgent.discardPendingDecision(this)
             SessionState.prefs(this).edit()
-                .putString(SessionState.LAST_GESTURE_RESULT, "orden no enviada: revisa el juego en primer plano")
+                .putString(SessionState.LAST_GESTURE_RESULT, "gesto no enviado; esta decisión no se guardó como experiencia")
                 .apply()
         }
     }
@@ -352,21 +434,35 @@ class ClimberCaptureService : Service() {
     }
 
     private fun stopProjection() {
+        if (displayListenerRegistered) {
+            try { displayManager?.unregisterDisplayListener(displayListener) } catch (_: Exception) {}
+            displayListenerRegistered = false
+        }
+        displayManager = null
         try { virtualDisplay?.release() } catch (_: Exception) {}
         virtualDisplay = null
         try { imageReader?.setOnImageAvailableListener(null, null) } catch (_: Exception) {}
         try { imageReader?.close() } catch (_: Exception) {}
         imageReader = null
-        try { projection?.stop() } catch (_: Exception) {}
+        val oldProjection = projection
         projection = null
+        try { oldProjection?.stop() } catch (_: Exception) {}
         worker?.quitSafely()
         worker = null
         workerHandler = null
+        captureWidth = 0
+        captureHeight = 0
     }
 
     private fun stopCapture() {
+        if (stopping) return
+        stopping = true
+        countdownRunnable?.let { mainHandler.removeCallbacks(it) }
+        countdownRunnable = null
         stopProjection()
-        SessionState.prefs(this).edit().putBoolean(SessionState.CAPTURE_ACTIVE, false).apply()
+        SessionState.prefs(this).edit()
+            .putBoolean(SessionState.CAPTURE_ACTIVE, false)
+            .apply()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
