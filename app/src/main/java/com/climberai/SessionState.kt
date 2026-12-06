@@ -32,6 +32,7 @@ object SessionState {
     const val CLIMB_ATTEMPTS = "climb_attempts"
     const val CLIMB_SUCCESSES = "climb_successes"
     const val CLIMB_FAILURES = "climb_failures"
+    const val CLIMB_GESTURE_FAILED = "climb_gesture_failed"
     // GESTURE_COUNT counts gestures accepted by Android, not player movement.
     const val GESTURE_COUNT = "gesture_count"
     const val COMPLETED_GESTURES = "completed_gestures"
