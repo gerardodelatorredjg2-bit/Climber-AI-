@@ -9,6 +9,8 @@ import com.climberai.capture.ClimberCaptureService
 
 class ClimberAccessibilityService : AccessibilityService() {
     companion object {
+        const val EXPECTED_GAME_PACKAGE = "com.noodlecake.gettingoverit"
+
         @Volatile var activeService: ClimberAccessibilityService? = null
             private set
 
@@ -33,48 +35,40 @@ class ClimberAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val packageName = event?.packageName?.toString() ?: return
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED
-        ) return
-
         val prefs = SessionState.prefs(this)
         val awaiting = prefs.getBoolean(SessionState.AWAITING_TARGET, false)
         val locked = prefs.getBoolean(SessionState.LOCKED, false)
 
         if (awaiting) {
-            if (isIgnoredDuringDetection(packageName)) return
+            // Only accept the known Google Play package; all other apps are ignored.
+            if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+            if (packageName != EXPECTED_GAME_PACKAGE) return
+
             prefs.edit()
                 .putBoolean(SessionState.AWAITING_TARGET, false)
                 .putString(SessionState.PENDING_PACKAGE, packageName)
-                .putString(SessionState.STATUS, "Detectado: $packageName. Confírmalo en la notificación.")
+                .putString(SessionState.STATUS, "Getting Over It detectado. Confírmalo en la notificación.")
                 .apply()
             ClimberCaptureService.refreshNotification(this)
             return
         }
 
-        if (locked) {
-            val target = prefs.getString(SessionState.TARGET_PACKAGE, null)
-            if (packageName == target) {
-                lastObservedPackage = packageName
-                return
-            }
-            // System UI is allowed only for notification actions; gestures are disabled there.
-            if (packageName == "com.android.systemui") {
-                lastObservedPackage = packageName
-                return
-            }
-            stopLockedSession("Game Lock: se salió del juego ($packageName).")
-        }
-    }
+        if (!locked ||
+            (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED)
+        ) return
 
-    private fun isIgnoredDuringDetection(packageName: String): Boolean {
-        return packageName == applicationContext.packageName ||
-            packageName == "com.android.systemui" ||
-            packageName == "com.android.settings" ||
-            packageName == "com.android.permissioncontroller" ||
-            packageName == "com.google.android.permissioncontroller" ||
-            packageName == "com.android.packageinstaller" ||
-            packageName.contains("launcher", ignoreCase = true)
+        val target = prefs.getString(SessionState.TARGET_PACKAGE, null)
+        if (packageName == target && target == EXPECTED_GAME_PACKAGE) {
+            lastObservedPackage = packageName
+            return
+        }
+        // System UI is allowed only for notification actions; gestures are disabled there.
+        if (packageName == "com.android.systemui") {
+            lastObservedPackage = packageName
+            return
+        }
+        stopLockedSession("Game Lock: se salió de Getting Over It ($packageName).")
     }
 
     private fun stopLockedSession(reason: String) {
@@ -94,7 +88,8 @@ class ClimberAccessibilityService : AccessibilityService() {
         val prefs = SessionState.prefs(this)
         val target = prefs.getString(SessionState.TARGET_PACKAGE, null)
         return prefs.getBoolean(SessionState.LOCKED, false) &&
-            target != null && lastObservedPackage == target
+            target == EXPECTED_GAME_PACKAGE &&
+            lastObservedPackage == target
     }
 
     private fun performActionInternal(action: Int): Boolean {
@@ -103,7 +98,7 @@ class ClimberAccessibilityService : AccessibilityService() {
         val target = prefs.getString(SessionState.TARGET_PACKAGE, null)
         if (!prefs.getBoolean(SessionState.LOCKED, false) ||
             !prefs.getBoolean(SessionState.LEARNING, false) ||
-            target == null ||
+            target != EXPECTED_GAME_PACKAGE ||
             lastObservedPackage != target
         ) return false
 
