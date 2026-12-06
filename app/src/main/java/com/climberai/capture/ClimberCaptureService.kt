@@ -160,6 +160,9 @@ class ClimberCaptureService : Service() {
 
         SceneAnalyzer.reset()
         climbingPlanner.reset()
+        climbingPlanner.restoreTotalScore(
+            SessionState.prefs(this).getFloat(SessionState.CLIMB_TOTAL_SCORE, 0f)
+        )
         lastDecisionAt = 0L
 
         val displayMetrics = currentDisplayMetrics()
@@ -359,9 +362,13 @@ class ClimberCaptureService : Service() {
             .putString(SessionState.SCENE_POT, if (analysis.potDetected) "sí" else "estimado")
             .putString(SessionState.CLIMB_PHASE, climbingPlanner.phase())
             .putString(SessionState.CLIMB_STATUS, climbingPlanner.status())
-            .putInt(SessionState.CLIMB_ATTEMPTS, plannerStats.first)
-            .putInt(SessionState.CLIMB_SUCCESSES, plannerStats.second)
-            .putInt(SessionState.CLIMB_FAILURES, plannerStats.third)
+            .putInt(SessionState.CLIMB_ATTEMPTS, plannerStats.attempts)
+            .putInt(SessionState.CLIMB_SUCCESSES, plannerStats.successfulMoves)
+            .putInt(SessionState.CLIMB_FAILURES, plannerStats.failedAttempts)
+            .putFloat(SessionState.CLIMB_TOTAL_SCORE, plannerStats.totalScore)
+            .putFloat(SessionState.CLIMB_LAST_SCORE, plannerStats.lastScoreChange)
+            .putString(SessionState.CLIMB_LAST_SCORE_LABEL, plannerStats.lastScoreLabel)
+            .putInt(SessionState.CLIMB_LEVEL, plannerStats.level)
             .putInt(SessionState.FRAME_COUNT, prefs.getInt(SessionState.FRAME_COUNT, 0) + 1)
             .apply()
 
@@ -385,25 +392,27 @@ class ClimberCaptureService : Service() {
             fallDetected = analysis.fallDetected
         )
         val plan = climbingPlanner.next(observation, now)
-        prefs.edit()
-            .putString(SessionState.CLIMB_PHASE, climbingPlanner.phase())
-            .putString(SessionState.CLIMB_STATUS, climbingPlanner.status())
-            .apply()
-
         if (plan != null) {
             val accepted = ClimberAccessibilityService.performPlannedTouch(plan)
             if (!accepted) {
                 climbingPlanner.onGestureRejected("el servicio de accesibilidad no aceptó la orden")
             }
-            val updated = climbingPlanner.stats()
             prefs.edit()
-                .putString(SessionState.CLIMB_STATUS, climbingPlanner.status())
-                .putInt(SessionState.CLIMB_ATTEMPTS, updated.first)
-                .putInt(SessionState.CLIMB_SUCCESSES, updated.second)
-                .putInt(SessionState.CLIMB_FAILURES, updated.third)
                 .putString(SessionState.LAST_GESTURE_RESULT, if (accepted) "plan enviado · ${plan.phase}" else "plan no enviado · ${plan.phase}")
                 .apply()
         }
+        val updated = climbingPlanner.stats()
+        prefs.edit()
+            .putString(SessionState.CLIMB_PHASE, climbingPlanner.phase())
+            .putString(SessionState.CLIMB_STATUS, climbingPlanner.status())
+            .putInt(SessionState.CLIMB_ATTEMPTS, updated.attempts)
+            .putInt(SessionState.CLIMB_SUCCESSES, updated.successfulMoves)
+            .putInt(SessionState.CLIMB_FAILURES, updated.failedAttempts)
+            .putFloat(SessionState.CLIMB_TOTAL_SCORE, updated.totalScore)
+            .putFloat(SessionState.CLIMB_LAST_SCORE, updated.lastScoreChange)
+            .putString(SessionState.CLIMB_LAST_SCORE_LABEL, updated.lastScoreLabel)
+            .putInt(SessionState.CLIMB_LEVEL, updated.level)
+            .apply()
     }
 
     private fun startAsForeground(notification: Notification) {
