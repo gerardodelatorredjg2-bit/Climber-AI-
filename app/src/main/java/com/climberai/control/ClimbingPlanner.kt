@@ -60,7 +60,7 @@ class ClimbingPlanner {
     private var heightAtAttempt = 0f
     private var playerYAtAttempt = 0f
     private var playerXAtAttempt = 0f
-    private var torqueDirection = -1f
+    private var torqueDirection = 1f
     private var lastCursorX = 0f
     private var lastCursorY = 0f
     private var lastAnchorX = -1f
@@ -87,7 +87,7 @@ class ClimbingPlanner {
         heightAtAttempt = 0f
         playerYAtAttempt = 0f
         playerXAtAttempt = 0f
-        torqueDirection = -1f
+        torqueDirection = 1f
         lastCursorX = 0f
         lastCursorY = 0f
         lastAnchorX = -1f
