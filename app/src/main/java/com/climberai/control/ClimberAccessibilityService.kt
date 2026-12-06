@@ -94,28 +94,21 @@ class ClimberAccessibilityService : AccessibilityService() {
         val target = prefs.getString(SessionState.TARGET_PACKAGE, null)
         if (packageName == target && target == EXPECTED_GAME_PACKAGE) {
             lastObservedPackage = packageName
+            prefs.edit()
+                .putString(SessionState.ACTIVE_WINDOW_PACKAGE, packageName)
+                .putString(SessionState.STATUS, "Getting Over It en primer plano.")
+                .apply()
             ClimberCaptureService.checkPendingStart(this)
             return
         }
-        // Android's notification shade is allowed, but it is never a valid gesture target.
-        if (packageName == "com.android.systemui") {
-            lastObservedPackage = packageName
-            return
-        }
-        stopLockedSession("Game Lock: se salió de Getting Over It ($packageName).")
-    }
 
-    private fun stopLockedSession(reason: String) {
-        lastObservedPackage = null
-        SessionState.prefs(this).edit()
-            .putBoolean(SessionState.AWAITING_TARGET, false)
-            .putBoolean(SessionState.LOCKED, false)
-            .putBoolean(SessionState.LEARNING, false)
-            .putString(SessionState.PENDING_PACKAGE, null)
-            .putString(SessionState.TARGET_PACKAGE, null)
-            .putString(SessionState.STATUS, reason)
+        // Do not kill MediaProjection when a Samsung game overlay, notification shade,
+        // launcher, or Climber AI itself becomes visible. Simply pause touch dispatch.
+        lastObservedPackage = packageName
+        prefs.edit()
+            .putString(SessionState.ACTIVE_WINDOW_PACKAGE, packageName)
+            .putString(SessionState.STATUS, "Control en pausa: esperando que vuelvas a Getting Over It.")
             .apply()
-        ClimberCaptureService.requestStop(this, reason)
     }
 
     private fun isTargetForeground(): Boolean {
