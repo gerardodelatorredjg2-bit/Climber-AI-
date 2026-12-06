@@ -7,6 +7,7 @@ import kotlin.math.min
 data class ClimbReward(
     val points: Float,
     val progress: Boolean,
+    val reposition: Boolean,
     val measuredGain: Float,
     val label: String
 )
@@ -21,13 +22,14 @@ object ClimbRewardPolicy {
         playerConfidence: Float,
         relativeHeightGain: Float,
         screenRise: Float,
-        stagnationStreak: Int
+        stagnationStreak: Int,
+        horizontalShift: Float = 0f
     ): ClimbReward {
         if (fallDetected) {
-            return ClimbReward(-3.0f, false, 0f, "Caída · -3.0")
+            return ClimbReward(-3.0f, false, false, 0f, "Caída · -3.0")
         }
         if (!playerConfidence.isFinite() || playerConfidence < 0.30f) {
-            return ClimbReward(0f, false, 0f, "Detección insegura · sin puntuación")
+            return ClimbReward(0f, false, false, 0f, "Detección insegura · sin puntuación")
         }
 
         // Camera tracking can keep the player nearly fixed on screen. The local distance
@@ -49,18 +51,24 @@ object ClimbRewardPolicy {
                 gain >= 0.018f -> "Progreso · +${"%.1f".format(points)}"
                 else -> "Pequeño avance · +${"%.1f".format(points)}"
             }
-            return ClimbReward(points, true, gain, label)
+            return ClimbReward(points, true, false, gain, label)
+        }
+
+        // Moving sideways/backwards to reach a different hook can be strategic.
+        // Give a small credit, but do not count it as a vertical climbing success.
+        if (abs(horizontalShift) >= 0.055f && gain < 0.018f) {
+            return ClimbReward(0.35f, false, true, gain, "Recolocación táctica · +0.35")
         }
 
         val penalty = (0.65f + min(stagnationStreak.coerceAtLeast(0), 5) * 0.25f)
             .coerceAtMost(1.90f)
         val movement = abs(screenRise) >= 0.012f
         val label = if (movement) {
-            "Recolocación sin ganar altura · -${"%.1f".format(penalty)}"
+            "Movimiento sin ganar altura · -${"%.1f".format(penalty)}"
         } else {
             "Sin avance · -${"%.1f".format(penalty)}"
         }
-        return ClimbReward(-penalty, false, gain, label)
+        return ClimbReward(-penalty, false, false, gain, label)
     }
 
     fun levelForScore(score: Float): Int = when {
