@@ -109,6 +109,41 @@ class ClimbingPlannerTest {
         assertEquals(left.x, second.toX, 0.0001f)
     }
 
+    @Test fun transientHeightSpikeIsNotCountedAsProgress() {
+        val planner = ClimbingPlanner()
+        val support = TerrainSupport(0.62f, 0.70f, "rock", 0.8f)
+        val scene = observation(listOf(support))
+
+        planner.next(scene, 0L)
+        planner.next(scene, 800L)
+        planner.next(scene, 1600L)
+        planner.next(scene, 2400L)
+        planner.next(observation(listOf(support), relativeHeight = 0.15f), 3000L)
+        planner.next(observation(listOf(support), relativeHeight = 0.08f), 3800L)
+
+        assertEquals(0, planner.stats().successfulMoves)
+        assertEquals(1, planner.stats().failedAttempts)
+        assertTrue(planner.stats().totalScore < 0f)
+    }
+
+    @Test fun confirmedLateralRepositionGetsCreditButIsNotAnAscent() {
+        val planner = ClimbingPlanner()
+        val support = TerrainSupport(0.62f, 0.70f, "tree", 0.9f)
+        val scene = observation(listOf(support))
+
+        planner.next(scene, 0L)
+        planner.next(scene, 800L)
+        planner.next(scene, 1600L)
+        planner.next(scene, 2400L)
+        val shifted = scene.copy(playerX = 0.58f)
+        planner.next(shifted, 3000L)
+        planner.next(shifted, 3800L)
+
+        assertEquals(0, planner.stats().successfulMoves)
+        assertEquals(0, planner.stats().failedAttempts)
+        assertEquals(0.35f, planner.stats().lastScoreChange, 0f)
+    }
+
     @Test fun fallCountsAsFailedAttemptAndPlannerKeepsSearching() {
         val planner = ClimbingPlanner()
         val support = TerrainSupport(0.62f, 0.70f, "rock", 0.8f)
