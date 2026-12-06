@@ -280,6 +280,12 @@ class MainActivity : Activity() {
         val activeWindow = prefs.getString(SessionState.ACTIVE_WINDOW_PACKAGE, "sin comprobar")
         val lastAccessibilityPackage = prefs.getString(SessionState.LAST_ACCESSIBILITY_PACKAGE, "sin eventos")
         val accessibilityEvents = prefs.getInt(SessionState.ACCESSIBILITY_EVENT_COUNT, 0)
+        val learningStatus = when {
+            !SessionState.isLearning(this) -> "PAUSADO"
+            target != null && activeWindow != "sin comprobar" && activeWindow != "no disponible" && activeWindow != target ->
+                "ESPERANDO A QUE VUELVAS AL JUEGO"
+            else -> "EN MARCHA"
+        }
         statusView.text = buildString {
             append("SESIÓN  ·  ").append(prefs.getString(SessionState.STATUS, "Lista")).append("\n")
             append("Accesibilidad  ·  ").append(if (isAccessibilityEnabled()) "ACTIVA" else "FALTA ACTIVAR").append("\n")
@@ -289,7 +295,7 @@ class MainActivity : Activity() {
             append("Último evento de accesibilidad  ·  ").append(lastAccessibilityPackage).append("\n")
             append("Eventos de accesibilidad  ·  ").append(accessibilityEvents).append("\n")
             append("Juego detectado  ·  ").append(pending ?: target ?: "todavía no").append("\n")
-            append("Aprendizaje  ·  ").append(if (SessionState.isLearning(this@MainActivity)) "EN MARCHA" else "PAUSADO").append("\n")
+            append("Aprendizaje  ·  ").append(learningStatus).append("\n")
             append("Gestos aceptados por Android  ·  ").append(gestures).append("\n")
             append("Gestos completados por Android (no prueba movimiento)  ·  ").append(completedGestures).append("\n")
             append("Gestos cancelados  ·  ").append(cancelledGestures).append("\n")
@@ -306,7 +312,7 @@ class MainActivity : Activity() {
             append("\nPunto táctil inicial de seguridad  ·  50%, 68%")
         }
         statsView.text = buildString {
-            append("Experiencias de gestos Android completados  ·  ").append(stats.experiences).append("\n")
+            append("Experiencias de gestos completados con feedback  ·  ").append(stats.experiences).append("\n")
             append("Decisiones entrenadas con feedback  ·  ").append(stats.updates).append("\n")
             append("Recompensa acumulada en esta memoria  ·  ").append("%.2f".format(stats.totalReward)).append("\n")
             append("Fotogramas analizados  ·  ").append(prefs.getInt(SessionState.FRAME_COUNT, 0))
