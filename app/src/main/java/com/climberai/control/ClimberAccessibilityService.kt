@@ -23,8 +23,8 @@ class ClimberAccessibilityService : AccessibilityService() {
 
         fun isGameForeground(): Boolean = activeService?.isTargetForeground() == true
 
-        fun performLearnedAction(action: Int): Boolean {
-            return activeService?.performActionInternal(action) ?: false
+        fun performLearnedAction(action: Int, anchorX: Float? = null, anchorY: Float? = null): Boolean {
+            return activeService?.performActionInternal(action, anchorX, anchorY) ?: false
         }
     }
 
@@ -106,7 +106,7 @@ class ClimberAccessibilityService : AccessibilityService() {
             lastObservedPackage == target
     }
 
-    private fun performActionInternal(action: Int): Boolean {
+    private fun performActionInternal(action: Int, anchorX: Float?, anchorY: Float?): Boolean {
         if (action !in ACTION_DIRECTIONS.indices) return false
         val prefs = SessionState.prefs(this)
         val target = prefs.getString(SessionState.TARGET_PACKAGE, null)
@@ -121,8 +121,10 @@ class ClimberAccessibilityService : AccessibilityService() {
 
         val direction = ACTION_DIRECTIONS[action]
         val metrics = resources.displayMetrics
-        val startX = metrics.widthPixels * 0.50f
-        val startY = metrics.heightPixels * 0.68f
+        val startX = anchorX?.takeIf { it.isFinite() }?.coerceIn(0.06f, 0.94f)
+            ?.times(metrics.widthPixels) ?: metrics.widthPixels * 0.50f
+        val startY = anchorY?.takeIf { it.isFinite() }?.coerceIn(0.08f, 0.92f)
+            ?.times(metrics.heightPixels) ?: metrics.heightPixels * 0.68f
         val endX = (startX + direction.first * metrics.widthPixels * 0.22f)
             .coerceIn(2f, metrics.widthPixels - 2f)
         val endY = (startY + direction.second * metrics.heightPixels * 0.22f)
