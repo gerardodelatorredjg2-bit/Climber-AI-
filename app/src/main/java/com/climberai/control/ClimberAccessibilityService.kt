@@ -6,12 +6,13 @@ import android.graphics.Path
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Build
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import com.climberai.SessionState
-import com.climberai.learning.TinyAgent
 import com.climberai.capture.ClimberCaptureService
+import com.climberai.control.PlannedTouch
 
 class ClimberAccessibilityService : AccessibilityService() {
     companion object {
@@ -19,11 +20,6 @@ class ClimberAccessibilityService : AccessibilityService() {
 
         @Volatile var activeService: ClimberAccessibilityService? = null
             private set
-
-        private val ACTION_DIRECTIONS = arrayOf(
-            -1f to -1f, 0f to -1f, 1f to -1f, -1f to 0f,
-            1f to 0f, -1f to 1f, 0f to 1f, 1f to 1f
-        )
 
         fun isGameForeground(): Boolean = activeService?.isTargetForeground() == true
 
@@ -33,14 +29,16 @@ class ClimberAccessibilityService : AccessibilityService() {
             activeService?.lastObservedPackage = null
         }
 
-        fun performLearnedAction(action: Int, anchorX: Float? = null, anchorY: Float? = null): Boolean {
-            return activeService?.performActionInternal(action, anchorX, anchorY) ?: false
-        }
+        fun performPlannedTouch(plan: PlannedTouch): Boolean =
+            activeService?.performPlannedTouchInternal(plan) ?: false
     }
 
     @Volatile private var lastObservedPackage: String? = null
     @Volatile private var gestureInFlight = false
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var aiStroke: GestureDescription.StrokeDescription? = null
+    private var aiLastX: Float? = null
+    private var aiLastY: Float? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -181,95 +179,96 @@ class ClimberAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun performActionInternal(action: Int, anchorX: Float?, anchorY: Float?): Boolean {
-        if (action !in ACTION_DIRECTIONS.indices) return false
+    private fun performPlannedTouchInternal(plan: PlannedTouch): Boolean {
         val prefs = SessionState.prefs(this)
-        val target = prefs.getString(SessionState.TARGET_PACKAGE, null)
         if (!prefs.getBoolean(SessionState.LOCKED, false) ||
             !prefs.getBoolean(SessionState.LEARNING, false) ||
-            target != EXPECTED_GAME_PACKAGE ||
-            !isTargetForeground()
+            prefs.getString(SessionState.TARGET_PACKAGE, null) != EXPECTED_GAME_PACKAGE
         ) {
-            prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "bloqueado: el juego no está en primer plano").apply()
+            prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "control bloqueado: sesión no activa").apply()
             return false
         }
-        if (gestureInFlight) {
-            prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "esperando a que termine el gesto anterior").apply()
+        if (gestureInFlight) return false
+
+        gestureInFlight = true
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { dispatchPlannedTouchOnMain(plan) }
+            return true
+        }
+        return dispatchPlannedTouchOnMain(plan)
+    }
+
+    private fun dispatchPlannedTouchOnMain(plan: PlannedTouch): Boolean {
+        val prefs = SessionState.prefs(this)
+        if (!isTargetForeground() || !SessionState.isLearning(this)) {
+            gestureInFlight = false
+            prefs.edit()
+                .putString(SessionState.LAST_GESTURE_RESULT, "toque cancelado: Getting Over It no es la ventana activa")
+                .apply()
             return false
         }
 
-        val direction = ACTION_DIRECTIONS[action]
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
-        val startX = anchorX?.takeIf { it.isFinite() }?.coerceIn(0.08f, 0.92f)
-            ?.times(metrics.widthPixels) ?: metrics.widthPixels * 0.50f
-        // Keep all touch paths inside the playable area, never on the system bars.
-        val startY = anchorY?.takeIf { it.isFinite() }?.coerceIn(0.18f, 0.82f)
-            ?.times(metrics.heightPixels) ?: metrics.heightPixels * 0.68f
-        val endX = (startX + direction.first * metrics.widthPixels * 0.22f)
-            .coerceIn(metrics.widthPixels * 0.08f, metrics.widthPixels * 0.92f)
-        val endY = (startY + direction.second * metrics.heightPixels * 0.22f)
-            .coerceIn(metrics.heightPixels * 0.16f, metrics.heightPixels * 0.84f)
+        val width = metrics.widthPixels.coerceAtLeast(1)
+        val height = metrics.heightPixels.coerceAtLeast(1)
 
-        prefs.edit().putString(
-            SessionState.LAST_GESTURE_COORDS,
-            "inicio %.0f%%, %.0f%% → fin %.0f%%, %.0f%%".format(
-                startX / metrics.widthPixels * 100f,
-                startY / metrics.heightPixels * 100f,
-                endX / metrics.widthPixels * 100f,
-                endY / metrics.heightPixels * 100f
-            )
-        ).apply()
+        val startX = aiLastX ?: (plan.fromX.coerceIn(0.04f, 0.96f) * width)
+        val startY = aiLastY ?: (plan.fromY.coerceIn(0.16f, 0.92f) * height)
+        val endX = (plan.toX.coerceIn(0.04f, 0.96f) * width).coerceIn(1f, width - 1f)
+        val endY = (plan.toY.coerceIn(0.16f, 0.92f) * height).coerceIn(1f, height - 1f)
 
         val path = Path().apply {
             moveTo(startX, startY)
             lineTo(endX, endY)
         }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 520))
-            .build()
-
-        // Prevent overlapping gestures while a previous accessibility callback is pending.
-        gestureInFlight = true
-        // Accessibility gestures are dispatched on the main thread even though vision runs on a worker.
-        if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler.post { dispatchOnMain(gesture, action) }
-            return true
-        }
-        return dispatchOnMain(gesture, action)
-    }
-
-    private fun dispatchOnMain(gesture: GestureDescription, action: Int): Boolean {
-        val prefs = SessionState.prefs(this)
-        if (!isTargetForeground() || !SessionState.isLearning(this)) {
+        val duration = plan.durationMs.coerceIn(60L, 900L)
+        val canContinue = Build.VERSION.SDK_INT >= 26
+        val willContinue = plan.keepTouch && canContinue
+        val stroke = try {
+            val previous = aiStroke
+            if (canContinue && previous != null && previous.willContinue()) {
+                previous.continueStroke(path, 0L, duration, willContinue)
+            } else {
+                GestureDescription.StrokeDescription(path, 0L, duration, willContinue)
+            }
+        } catch (error: Exception) {
             gestureInFlight = false
-            TinyAgent.discardPendingDecision(this)
-            prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "cancelado: el juego dejó de estar activo").apply()
+            aiStroke = null
+            prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "no se pudo crear el toque: ${error.message}").apply()
             return false
         }
 
         val accepted = dispatchGesture(
-            gesture,
+            GestureDescription.Builder().addStroke(stroke).build(),
             object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     gestureInFlight = false
-                    TinyAgent.commitPendingDecision(this@ClimberAccessibilityService)
+                    aiLastX = endX
+                    aiLastY = endY
+                    aiStroke = if (willContinue) stroke else null
                     val completed = prefs.getInt(SessionState.COMPLETED_GESTURES, 0) + 1
                     prefs.edit()
                         .putInt(SessionState.COMPLETED_GESTURES, completed)
-                        .putString(SessionState.LAST_GESTURE_RESULT, "Android terminó el gesto · falta comprobar movimiento")
+                        .putString(
+                            SessionState.LAST_GESTURE_RESULT,
+                            "toque completado · ${plan.phase} · ${if (plan.keepTouch && canContinue) "dedo mantenido" else "dedo soltado"}"
+                        )
+                        .putString(SessionState.LAST_GESTURE_COORDS, "(${(startX / width * 100).toInt()}%, ${(startY / height * 100).toInt()}) → (${(endX / width * 100).toInt()}%, ${(endY / height * 100).toInt()})")
                         .putLong(SessionState.LAST_GESTURE_AT, System.currentTimeMillis())
                         .apply()
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
                     gestureInFlight = false
-                    TinyAgent.discardPendingDecision(this@ClimberAccessibilityService)
+                    aiStroke = null
+                    aiLastX = null
+                    aiLastY = null
                     val cancelled = prefs.getInt(SessionState.CANCELLED_GESTURES, 0) + 1
                     prefs.edit()
                         .putInt(SessionState.CANCELLED_GESTURES, cancelled)
-                        .putString(SessionState.LAST_GESTURE_RESULT, "gesto cancelado por Android · acción $action")
+                        .putString(SessionState.LAST_GESTURE_RESULT, "Android canceló el toque · ${plan.phase}")
                         .putLong(SessionState.LAST_GESTURE_AT, System.currentTimeMillis())
                         .apply()
                 }
@@ -277,18 +276,63 @@ class ClimberAccessibilityService : AccessibilityService() {
             mainHandler
         )
         if (accepted) {
-            val count = prefs.getInt(SessionState.GESTURE_COUNT, 0) + 1
             prefs.edit()
-                .putInt(SessionState.GESTURE_COUNT, count)
-                .putString(SessionState.LAST_GESTURE_RESULT, "aceptado por Android; esperando resultado · acción $action")
+                .putInt(SessionState.GESTURE_COUNT, prefs.getInt(SessionState.GESTURE_COUNT, 0) + 1)
+                .putString(SessionState.LAST_GESTURE_RESULT, "Android aceptó el toque · ${plan.phase}")
                 .putLong(SessionState.LAST_GESTURE_AT, System.currentTimeMillis())
                 .apply()
         } else {
             gestureInFlight = false
-            TinyAgent.discardPendingDecision(this)
-            prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "Android rechazó el gesto").apply()
+            aiStroke = null
+            aiLastX = null
+            aiLastY = null
+            prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "Android rechazó el toque · ${plan.phase}").apply()
         }
         return accepted
+    }
+
+    private fun releaseAiPointer() {
+        val previous = aiStroke
+        if (Build.VERSION.SDK_INT < 26 || previous == null || !previous.willContinue() || gestureInFlight) {
+            aiStroke = null
+            aiLastX = null
+            aiLastY = null
+            return
+        }
+        val x = aiLastX ?: return
+        val y = aiLastY ?: return
+        val path = Path().apply { moveTo(x, y); lineTo(x, y) }
+        val release = try { previous.continueStroke(path, 0L, 70L, false) } catch (_: Exception) {
+            aiStroke = null
+            aiLastX = null
+            aiLastY = null
+            return
+        }
+        gestureInFlight = true
+        val accepted = dispatchGesture(
+            GestureDescription.Builder().addStroke(release).build(),
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    gestureInFlight = false
+                    aiStroke = null
+                    aiLastX = null
+                    aiLastY = null
+                }
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    gestureInFlight = false
+                    aiStroke = null
+                    aiLastX = null
+                    aiLastY = null
+                }
+            },
+            mainHandler
+        )
+        if (!accepted) {
+            gestureInFlight = false
+            aiStroke = null
+            aiLastX = null
+            aiLastY = null
+        }
     }
 
     override fun onInterrupt() {
