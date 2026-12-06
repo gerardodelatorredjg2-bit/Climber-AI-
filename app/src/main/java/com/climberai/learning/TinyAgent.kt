@@ -25,7 +25,8 @@ data class AgentStats(
 class TinyAgent private constructor(context: Context) {
     companion object {
         private const val PREFS = "climber_model"
-        private const val WEIGHTS_KEY = "neural_weights_v2"
+        private const val WEIGHTS_KEY = "neural_weights_v3"
+        private const val INTERMEDIATE_WEIGHTS_KEY = "neural_weights_v2"
         private const val LEGACY_WEIGHTS_KEY = "neural_weights_v1"
         private const val UPDATES_KEY = "updates"
         private const val REWARD_KEY = "total_reward"
@@ -70,6 +71,7 @@ class TinyAgent private constructor(context: Context) {
     init {
         if (!loadWeights()) {
             initializeWeights()
+            migrateIntermediateWeights()
             migrateLegacyWeights()
             saveWeights()
         }
@@ -188,7 +190,7 @@ class TinyAgent private constructor(context: Context) {
         for (weight in weights) model.put(weight.toDouble())
         return JSONObject()
             .put("format", "climber-ai-backup")
-            .put("schema", 2)
+            .put("schema", 3)
             .put("featureCount", INPUTS)
             .put("hiddenUnits", HIDDEN)
             .put("actions", ACTIONS)
@@ -203,7 +205,7 @@ class TinyAgent private constructor(context: Context) {
     fun importBackupJson(json: String) {
         val root = JSONObject(json)
         require(root.getString("format") == "climber-ai-backup") { "Este archivo no es una copia de Climber AI." }
-        require(root.getInt("schema") == 2) { "Versión de copia no compatible." }
+        require(root.getInt("schema") == 3) { "Versión de copia no compatible." }
         require(root.getInt("featureCount") == INPUTS && root.getInt("hiddenUnits") == HIDDEN &&
             root.getInt("actions") == ACTIONS) { "La arquitectura de esta copia no coincide con esta versión." }
 
@@ -241,6 +243,32 @@ class TinyAgent private constructor(context: Context) {
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    private fun migrateIntermediateWeights() {
+        val encoded = prefs.getString(INTERMEDIATE_WEIGHTS_KEY, null) ?: return
+        try {
+            val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+            val oldInputs = 864
+            val oldHidden = 24
+            val oldW1 = oldInputs * oldHidden
+            val oldB1 = oldW1
+            val oldW2 = oldB1 + oldHidden
+            val oldB2 = oldW2 + ACTIONS * oldHidden
+            if (bytes.size != (oldB2 + ACTIONS) * 4) return
+            val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val old = FloatArray(oldB2 + ACTIONS) { buffer.float }
+            for (h in 0 until oldHidden) {
+                for (i in 0 until oldInputs) weights[h * INPUTS + i] = old[h * oldInputs + i]
+                weights[B1_OFFSET + h] = old[oldB1 + h]
+            }
+            for (a in 0 until ACTIONS) {
+                for (h in 0 until oldHidden) weights[W2_OFFSET + a * HIDDEN + h] = old[oldW2 + a * oldHidden + h]
+                weights[B2_OFFSET + a] = old[oldB2 + a]
+            }
+        } catch (_: Exception) {
+            // Keep fresh initialization if an intermediate model is corrupt.
         }
     }
 
