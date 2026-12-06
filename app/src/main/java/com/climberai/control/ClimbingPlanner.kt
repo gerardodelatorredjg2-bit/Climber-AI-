@@ -377,34 +377,20 @@ class ClimbingPlanner {
                 )
             }
 
-            Phase.RECOVERY_SWEEP -> {
-                val nextStep = recoveryStep + 1
-                val angle = recoveryAngle + (2.0 * PI * nextStep / 8.0)
-                val nextX = TouchRegion.clampNormalizedX(recoveryCenterX + cos(angle).toFloat() * recoveryRadius / 1.45f)
-                val nextY = (recoveryCenterY + sin(angle).toFloat() * recoveryRadius).coerceIn(0.22f, 0.90f)
-                val finalStep = nextStep >= 8
-                recoveryStep = nextStep
-                val fromX = recoveryLastX
-                val fromY = recoveryLastY
-                recoveryLastX = nextX
-                recoveryLastY = nextY
-                if (finalStep) {
-                    phase = Phase.OBSERVE
-                    attemptStartedAt = now
-                    heightAtAttempt = observation.relativeHeight
-                    playerYAtAttempt = observation.playerY
-                    playerXAtAttempt = observation.playerX
-                    verificationAt = 0L
-                    lastStatus = "Barrido circular terminado · soltando y comprobando si el martillo encontró apoyo."
-                } else {
-                    lastStatus = "Barrido circular ${nextStep}/8 · buscando contacto con suelo, roca o madera."
+            Phase.STAGNANT_SWIRL -> {
+                val heightGain = observation.relativeHeight - swirlBaseHeight
+                val screenRise = swirlBasePlayerY - observation.playerY
+                val movementDetected = heightGain >= 0.012f || screenRise >= 0.020f
+                swirlProgressFrames = if (movementDetected) swirlProgressFrames + 1 else 0
+
+                if (swirlProgressFrames >= 2) {
+                    return finishStagnantSwirl(observation, now, "posible avance detectado; suelto para confirmarlo")
                 }
-                return PlannedTouch(
-                    fromX, fromY, nextX, nextY,
-                    durationMs = 260L, keepTouch = !finalStep,
-                    phase = if (finalStep) "SOLTAR BARRIDO" else "BARRIDO CIRCULAR ${nextStep}/8",
-                    reason = "Exploro un círculo controlado alrededor del caldero; no sumo puntos hasta medir movimiento real."
-                )
+                if (now - swirlStartedAt >= SWIRL_MAX_DURATION_MS) {
+                    swirlCooldownUntil = now + 3_000L
+                    return finishStagnantSwirl(observation, now, "remolino limitado a 10 segundos; comprobando el resultado")
+                }
+                return nextSwirlTouch(now)
             }
 
             Phase.OBSERVE -> {
@@ -486,38 +472,103 @@ class ClimbingPlanner {
                 verificationAt = 0L
                 anchor = null
                 phase = Phase.SEEK_SUPPORT
-                if (!outcome.progress && !outcome.reposition && failedAttempts >= 2 && failedAttempts % 3 == 2) {
-                    return beginRecoverySweep(observation)
+                if (outcome.progress || outcome.reposition) {
+                    markProgressBaseline(observation, now)
                 }
                 return null
             }
         }
     }
 
-    private fun beginRecoverySweep(observation: ClimbObservation): PlannedTouch {
-        recoveryCenterX = TouchRegion.clampNormalizedX(observation.playerX)
-        recoveryCenterY = observation.playerY
+    private fun beginStagnantSwirl(observation: ClimbObservation, now: Long): PlannedTouch {
+        anchor = null
+        swirlStartedAt = now
+        swirlStep = 0
+        swirlProgressFrames = 0
+        swirlCenterX = observation.playerX.coerceIn(0.06f, 0.94f)
+        swirlCenterY = observation.playerY.coerceIn(0.20f, 0.90f)
+        swirlBaseHeight = observation.relativeHeight
+        swirlBasePlayerX = observation.playerX
+        swirlBasePlayerY = observation.playerY
         val dx = (observation.hammerX - observation.playerX) * 1.45f
         val dy = observation.hammerY - observation.playerY
-        recoveryRadius = hypot(dx, dy).coerceIn(0.13f, 0.25f)
-        recoveryAngle = atan2(dy.toDouble(), dx.toDouble())
-        recoveryStep = 0
-        recoveryLastX = TouchRegion.clampNormalizedX(observation.hammerX)
-        recoveryLastY = observation.hammerY.coerceIn(0.22f, 0.90f)
-        phase = Phase.RECOVERY_SWEEP
-        lastStatus = "Estancamiento repetido · inicio un barrido circular controlado para buscar suelo y apoyos bajos."
-        val angle = recoveryAngle + PI / 4.0
-        val targetX = TouchRegion.clampNormalizedX(recoveryCenterX + cos(angle).toFloat() * recoveryRadius / 1.45f)
-        val targetY = (recoveryCenterY + sin(angle).toFloat() * recoveryRadius).coerceIn(0.22f, 0.90f)
-        recoveryStep = 1
-        recoveryLastX = targetX
-        recoveryLastY = targetY
+        swirlAngle = atan2(dy.toDouble(), dx.toDouble())
+        swirlDirection = if (torqueDirection < 0f) -1.0 else 1.0
+        swirlLastX = observation.hammerX.coerceIn(0.04f, 0.96f)
+        swirlLastY = observation.hammerY.coerceIn(0.16f, 0.92f)
+        phase = Phase.STAGNANT_SWIRL
+        lastStatus = "Llevaba 6 segundos sin avance · inicio un remolino manteniendo el dedo presionado."
+        return nextSwirlTouch(now)
+    }
+
+    /** Emits one short held segment of an expanding spiral around the cauldron. */
+    private fun nextSwirlTouch(now: Long): PlannedTouch {
+        swirlStep++
+        val expansion = (swirlStep / 32f).coerceIn(0f, 1f)
+        val radius = 0.055f + expansion * 0.145f
+        val angle = swirlAngle + swirlDirection * swirlStep * 0.72
+        val targetX = (swirlCenterX + cos(angle).toFloat() * radius / 1.45f).coerceIn(0.04f, 0.96f)
+        val targetY = (swirlCenterY + sin(angle).toFloat() * radius).coerceIn(0.16f, 0.92f)
+        val fromX = swirlLastX
+        val fromY = swirlLastY
+        swirlLastX = targetX
+        swirlLastY = targetY
+        val elapsedSeconds = ((now - swirlStartedAt).coerceAtLeast(0L) / 1_000f)
+        lastStatus = "Remolino en espiral · ${"%.1f".format(elapsedSeconds)} s · paso $swirlStep · dedo mantenido buscando subida."
         return PlannedTouch(
-            observation.hammerX, observation.hammerY, targetX, targetY,
-            durationMs = 260L, keepTouch = true,
-            phase = "BARRIDO CIRCULAR 1/8",
-            reason = "Tras varios intentos sin progreso, exploro un círculo alrededor del caldero para buscar contacto real."
+            fromX, fromY, targetX, targetY,
+            durationMs = SWIRL_STEP_DURATION_MS,
+            keepTouch = true,
+            phase = "REMOLINO EN ESPIRAL · $swirlStep",
+            reason = "Giro continuo con presión táctil; detendré el remolino al detectar avance o al cumplir 10 segundos."
         )
+    }
+
+    private fun finishStagnantSwirl(
+        observation: ClimbObservation,
+        now: Long,
+        reason: String
+    ): PlannedTouch {
+        heightAtAttempt = swirlBaseHeight
+        playerYAtAttempt = swirlBasePlayerY
+        playerXAtAttempt = swirlBasePlayerX
+        attemptStartedAt = now - 1_000L
+        verificationAt = 0L
+        phase = Phase.OBSERVE
+        markProgressBaseline(observation, now)
+        lastStatus = "$reason · soltando y verificando el movimiento en más fotogramas."
+        return PlannedTouch(
+            swirlLastX, swirlLastY, swirlLastX, swirlLastY,
+            durationMs = 70L,
+            keepTouch = false,
+            phase = "SOLTAR REMOLINO Y COMPROBAR",
+            reason = lastStatus
+        )
+    }
+
+    private fun updateProgressWatchdog(observation: ClimbObservation, now: Long) {
+        val previousHeight = watchdogHeight
+        val previousX = watchdogPlayerX
+        val previousY = watchdogPlayerY
+        if (lastProgressAt == null || previousHeight == null || previousX == null || previousY == null) {
+            markProgressBaseline(observation, now)
+            return
+        }
+
+        val heightChanged = abs(observation.relativeHeight - previousHeight) >= 0.012f
+        val horizontalMoved = abs(observation.playerX - previousX) >= 0.035f
+        val verticalMoved = abs(observation.playerY - previousY) >= 0.035f
+        val frameMotion = abs(observation.verticalDelta) >= 0.020f
+        if (heightChanged || horizontalMoved || verticalMoved || frameMotion) {
+            markProgressBaseline(observation, now)
+        }
+    }
+
+    private fun markProgressBaseline(observation: ClimbObservation, now: Long) {
+        lastProgressAt = now
+        watchdogHeight = observation.relativeHeight
+        watchdogPlayerX = observation.playerX
+        watchdogPlayerY = observation.playerY
     }
 
     @Synchronized
@@ -540,7 +591,7 @@ class ClimbingPlanner {
         Phase.PULL -> "CARGAR APOYO"
         Phase.RELEASE -> "EMPUJAR / TIRAR"
         Phase.OBSERVE -> "OBSERVAR AVANCE"
-        Phase.RECOVERY_SWEEP -> "BARRIDO CIRCULAR"
+        Phase.STAGNANT_SWIRL -> "REMOLINO EN ESPIRAL"
     }
 
     @Synchronized
@@ -574,7 +625,7 @@ class ClimbingPlanner {
         val candidates = observation.supports
             .asSequence()
             .filter { it.confidence >= 0.34f }
-            .filter { it.x in TouchRegion.MIN_X..TouchRegion.MAX_X && it.y in 0.18f..0.92f }
+            .filter { it.x in 0.05f..0.95f && it.y in 0.18f..0.92f }
             .mapNotNull { point ->
                 val dx = (point.x - px) * 1.45f
                 val dy = point.y - py
@@ -619,26 +670,5 @@ class ClimbingPlanner {
         while (iterator.hasNext()) {
             if (now - iterator.next().value > 20_000L) iterator.remove()
         }
-    }
-}
-
-
-/**
- * The game only accepts touch input on the right half of the display.
- * Every planned or recovered X coordinate is clamped here as a shared safety boundary.
- */
-object TouchRegion {
-    const val MIN_X = 0.50f
-    const val MAX_X = 0.95f
-    private const val SAFE_CENTER_X = 0.725f
-
-    fun clampNormalizedX(value: Float): Float {
-        val finiteValue = if (value.isFinite()) value else SAFE_CENTER_X
-        return finiteValue.coerceIn(MIN_X, MAX_X)
-    }
-
-    fun toScreenPixelX(value: Float, screenWidth: Int): Float {
-        require(screenWidth > 0) { "Screen width must be positive." }
-        return clampNormalizedX(value) * screenWidth.toFloat()
     }
 }
