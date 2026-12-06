@@ -2,27 +2,33 @@
 
 Climber AI is an Android prototype exploring on-device visual learning for **Getting Over It**.
 
-## Current milestone: 0.2.0
+## Current milestone: 0.3.0
 
 - User-consented live screen capture with Android MediaProjection.
 - AccessibilityService gesture control, gated by the exact target-game package.
-- Game Lock: leaving the game stops the session; system UI suspends gestures.
+- Foreground-package tracking now records the first game-detection event and sends gestures on Android's main thread.
+- Gesture diagnostics report whether Android accepted, completed, cancelled or blocked a touch.
 - Spatial-temporal visual encoder: 12x8 coarse luminance plus 16x12 luminance, frame difference, horizontal/vertical gradients, and red-green/blue-green chroma cues.
+- Low-cost scene heuristics estimate a warm-coloured player region, a radial hammer-like edge, horizontal platform/support edges, cliff risk, vertical falls, and a rough front/behind relationship between hammer direction and player motion.
+- Automatic rewards are limited to high-confidence estimated upward movement, stable support, and probable falls.
 - Small on-device policy: 1,248 visual features → 24 hidden units → 8 gesture choices.
-- Recent-action trajectory: manual reward/penalty is assigned across up to 24 recent decisions with a discount.
-- Private SQLite experience log, bounded to 12,000 examples.
+- Recent-action trajectory: rewards are assigned across up to 24 recent decisions with a discount.
+- Similar-scene recall biases the policy toward actions that previously received positive feedback in visually similar coarse scenes.
+- Private SQLite experience log, bounded to 12,000 examples, with state/action/reward records for replay and route-like movement memory.
 - JSON backup/restore for model weights, statistics, and experience records.
 - Legacy 0.1 model weights are mapped into the new model's coarse-luminance input where possible.
 
-This remains a learning prototype, not a pretrained autonomous player. It has not yet learned semantic object detection. Spatial gradients and temporal changes provide clues about scene structure and movement, but they do not reliably label the character, hammer, foreground, background, safe platforms, or falls. Manual feedback is still important.
+## Important vision limitations
 
-## Build and download
+This is still a learning prototype, not a pretrained autonomous player. The player, hammer, platform, cliff, orientation and fall labels are heuristic estimates based on colour, edges and short-term motion. They are not a robust semantic object detector or a trained pose/orientation model. The game camera can move, lighting and scenery can resemble the player/hammer, and the estimates can be wrong. Automatic rewards are confidence-gated but may still be mistaken. The app cannot guarantee that it will complete the game.
 
-GitHub Actions builds the APK. Without signing secrets it produces a debug APK. With a stable release keystore configured as repository Actions secrets, it produces a signed release APK.
+The app processes reduced visual features in memory; it does not save full screen frames as image files. Keep the phone attended while learning.
 
-## Updating without losing progress
+## Build and signing
 
-Android permits in-place updates only when the new APK uses the same application ID and is signed with the same private signing key as the installed APK. Do not delete or lose the release keystore: it is needed for every future update.
+GitHub Actions builds the APK and verifies the APK signature with `apksigner`.
+
+Without signing secrets, the workflow creates a **debug-signed APK** for testing. That APK is signed, but uses a temporary CI debug key and the package ID `com.climberai.debug`. A Play Store installer or Play Protect warning is not removed merely because an APK is signed: a self-signed/debug APK is not a Play-distributed app. Android may still require allowing installation from the app used to open the APK.
 
 For repeatable release updates, create a keystore once and add these GitHub repository Actions secrets:
 
@@ -31,34 +37,34 @@ For repeatable release updates, create a keystore once and add these GitHub repo
 - `ANDROID_KEY_ALIAS`: key alias.
 - `ANDROID_KEY_PASSWORD`: key password.
 
-Never commit the keystore or passwords to the public repository. Keep a secure offline copy of the keystore. If no signing secrets are configured, Actions creates a debug APK signed with a temporary runner key; such builds are for testing and may require uninstalling a previous debug build before installing a later one.
+Never commit the keystore or passwords to the public repository. Keep a secure offline copy of the keystore. Every future release update must use the same package ID and private signing key. A Google Play upload key/app-signing certificate is separate from a self-signed APK key; Play App Signing requires configuring the app in Play Console.
 
-## JSON backup and restore
+## Updating without losing progress
 
-Before reinstalling or switching signing identities:
+Android permits an in-place update only when the APK has the same application ID and signing certificate as the installed app. This CI fallback has a temporary debug key, so a new CI build may not update an older debug installation.
+
+Before uninstalling or changing signing identities:
 
 1. Open Climber AI and pause learning.
-2. Tap **EXPORTAR CEREBRO Y EXPERIENCIAS · JSON**.
-3. Save the JSON file somewhere safe (cloud drive, USB, or another folder).
+2. Tap **Exportar cerebro y experiencias**.
+3. Save the JSON file somewhere safe.
 4. Install the new APK.
-5. Open Climber AI and tap **IMPORTAR CEREBRO Y EXPERIENCIAS · JSON**.
-6. Select the saved file.
+5. Open Climber AI and use **Importar cerebro y experiencias**.
 
-The backup includes the neural weights, model statistics, and bounded experience history. The JSON schema 3 is versioned; a future app version must keep a compatible importer or provide a migration before changing the model architecture. Keep more than one copy of important backups.
+The backup includes weights, model statistics, and bounded experience history. Keep more than one copy of important backups. Version 0.3.0 retains the current schema 3 importer.
 
 ## First-run steps
 
 1. Install the APK.
 2. Enable the Climber AI accessibility service in Android Settings.
 3. Start screen capture and approve Android's screen-sharing prompt.
-4. Tap **Detectar juego** and switch directly to Getting Over It.
+4. Tap **Detectar Getting Over It** and switch directly to the game.
 5. Confirm the detected package in the Climber AI notification.
-6. Tap **Aprender** in the notification. Use **+1 progreso** or **-1 caída** to provide feedback.
+6. Tap **Aprender** in that notification. Merely pressing New Game does not start gesture control.
+7. Watch the in-app diagnostics for player/hammer/support estimates and for the last gesture result.
 
-The app does not read text, contacts, messages, or other app content. Reduced visual features are processed in memory; full screen frames are not saved as image files.
+Use **+1 progreso** or **-1 caída** in the notification to provide manual feedback when the automatic estimate is wrong.
 
-## Limitations and safety
+## Privacy and safety
 
-Android requires explicit user approval for screen capture and explicit enablement of the accessibility service. Gesture injection is gated by the exact game package. Keep the phone attended while experimenting.
-
-The current visual encoder does not understand semantic concepts such as "this is the hammer" or "that platform is behind the player." It sees a compact spatial map and frame-to-frame changes. Robust object recognition, player/hammer tracking, automatic progress and fall detection, audio cues, and more advanced reinforcement learning remain future work. The prototype does not guarantee that it can complete the game.
+Android requires explicit user approval for screen capture and explicit enablement of the accessibility service. Gesture injection is gated by the exact game package. The service suspends gestures when the game is no longer in the foreground. The app does not read text, contacts, messages, or other app content.
