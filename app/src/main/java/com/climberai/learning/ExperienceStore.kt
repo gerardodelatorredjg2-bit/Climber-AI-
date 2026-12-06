@@ -47,7 +47,7 @@ class ExperienceStore(context: Context) :
 
     private fun FloatArray.toBytes(): ByteArray {
         val buffer = ByteBuffer.allocate(size * 4).order(ByteOrder.LITTLE_ENDIAN)
-        forEach(buffer::putFloat)
+        for (value in this) buffer.putFloat(value)
         return buffer.array()
     }
 }
