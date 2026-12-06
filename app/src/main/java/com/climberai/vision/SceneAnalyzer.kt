@@ -125,10 +125,25 @@ object SceneAnalyzer {
                 w in 3..22 && h in 3..24 && w.toFloat() / h.toFloat() in 0.38f..2.15f
             }
 
+        val priorX = previousX
+        val priorY = previousY
         val skin = skinComponents.maxByOrNull { component ->
-            component.area * (1.0f - abs(component.centerY / gridH - 0.58f)).coerceAtLeast(0.2f)
+            val x = component.centerX / (gridW - 1)
+            val y = component.centerY / (gridH - 1)
+            val trackingPenalty = if (priorX != null && priorY != null) {
+                hypot((x - priorX) * 1.45f, y - priorY) * 95f
+            } else 0f
+            component.area * (1.0f - abs(component.centerY / gridH - 0.58f)).coerceAtLeast(0.2f) -
+                trackingPenalty
         }
-        val pot = potComponents.maxByOrNull { it.area }
+        val pot = potComponents.maxByOrNull { component ->
+            val x = component.centerX / (gridW - 1)
+            val y = (component.minY + (component.maxY - component.minY) * 0.30f) / (gridH - 1)
+            val trackingPenalty = if (priorX != null && priorY != null) {
+                hypot((x - priorX) * 1.45f, y - priorY) * 115f
+            } else 0f
+            component.area - trackingPenalty
+        }
 
         // Prefer the cauldron's top/centre as the hammer pivot. If the pot is black or
         // hidden, fall back to the tracked torso and estimate the hand joint just below it.
@@ -325,6 +340,7 @@ object SceneAnalyzer {
         pivotY: Float
     ): List<TerrainSupport> {
         val solid = BooleanArray(width * height)
+        val woodMask = BooleanArray(width * height)
         for (i in solid.indices) {
             val r = red[i]
             val g = green[i]
@@ -332,7 +348,8 @@ object SceneAnalyzer {
             val l = gray[i]
             val warmRock = r > 0.25f && r > g * 1.035f && g > b * 1.035f && l > 0.24f
             val grayRock = l > 0.28f && abs(r - g) < 0.13f && abs(g - b) < 0.16f
-            val wood = r > g * 1.10f && g > b * 1.06f && r < 0.78f && l > 0.16f
+            val wood = r > g * 1.07f && g > b * 1.035f && r < 0.82f && l in 0.10f..0.72f
+            woodMask[i] = wood
             solid[i] = warmRock || grayRock || wood
         }
 
@@ -364,8 +381,24 @@ object SceneAnalyzer {
                     .coerceIn(0.25f, 0.92f)
                 val pointX = x.toFloat() / (width - 1)
                 val pointY = y.toFloat() / (height - 1)
-                val kind = if (red[i] > green[i] * 1.10f && green[i] > blue[i] * 1.06f) "wood" else "rock"
-                val point = TerrainSupport(pointX, pointY, kind, confidence)
+                var verticalWood = 0
+                var horizontalWood = 0
+                for (step in -7..7) {
+                    val vy = (y + step).coerceIn(1, height - 2)
+                    val hx = (x + step).coerceIn(1, width - 2)
+                    if (woodMask[vy * width + x]) verticalWood++
+                    if (woodMask[y * width + hx]) horizontalWood++
+                }
+                val kind = when {
+                    verticalWood >= 7 -> "tree"
+                    horizontalWood >= 7 -> "branch"
+                    woodMask[i] -> "wood"
+                    else -> "rock"
+                }
+                val structuralConfidence = if (kind == "tree" || kind == "branch") {
+                    (confidence + 0.08f).coerceAtMost(0.96f)
+                } else confidence
+                val point = TerrainSupport(pointX, pointY, kind, structuralConfidence)
                 val cell = (x / 3) * 1000 + (y / 3)
                 val old = bestByCell[cell]
                 if (old == null || point.confidence > old.confidence) bestByCell[cell] = point
