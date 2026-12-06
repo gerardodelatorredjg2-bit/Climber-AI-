@@ -273,6 +273,7 @@ class TinyAgent private constructor(context: Context) {
     }
 
     private fun migrateLegacyWeights() {
+        if (prefs.getString(INTERMEDIATE_WEIGHTS_KEY, null) != null) return
         val encoded = prefs.getString(LEGACY_WEIGHTS_KEY, null) ?: return
         try {
             val bytes = Base64.decode(encoded, Base64.NO_WRAP)
