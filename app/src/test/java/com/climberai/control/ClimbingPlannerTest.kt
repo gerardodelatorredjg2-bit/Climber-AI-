@@ -166,8 +166,10 @@ class ClimbingPlannerTest {
 
     @Test fun plannerDoesNotPretendContactWhenHammerNeverReachesSupport() {
         val planner = ClimbingPlanner()
-        val farSupport = TerrainSupport(0.82f, 0.70f, "rock", 0.9f)
-        val scene = observation(listOf(farSupport))
+        // Keep the support reachable from the pot, but deliberately too far
+        // from the hammer tip so the contact-retry path is exercised.
+        val farSupport = TerrainSupport(0.76f, 0.68f, "rock", 0.9f)
+        val scene = observation(listOf(farSupport)).copy(playerX = 0.60f)
 
         assertEquals("COLOCAR MARTILLO", planner.next(scene, 0L)!!.phase)
         assertEquals("CORREGIR CONTACTO", planner.next(scene, 800L)!!.phase)
