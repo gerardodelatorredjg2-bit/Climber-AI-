@@ -41,6 +41,39 @@ class ExperienceStore(context: Context) :
         )
     }
 
+    /** Similar-scene recall: successful actions are reused when the coarse scene looks alike. */
+    @Synchronized
+    fun actionBias(state: FloatArray): FloatArray {
+        val rewardSums = FloatArray(8)
+        val similaritySums = FloatArray(8)
+        readableDatabase.rawQuery(
+            "SELECT state, action, reward FROM experiences ORDER BY id DESC LIMIT 240", null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val stored = cursor.getBlob(0).toFloatArray()
+                if (stored.size != state.size) continue
+                val action = cursor.getInt(1).coerceIn(0, 7)
+                val reward = cursor.getFloat(2).coerceIn(-1f, 1f)
+                // Compare the coarse luminance layout first; it is cheap enough for older phones.
+                val n = minOf(96, state.size)
+                var distance = 0f
+                for (i in 0 until n) {
+                    val delta = state[i] - stored[i]
+                    distance += delta * delta
+                }
+                distance /= n.toFloat()
+                val similarity = 1f / (0.06f + distance)
+                rewardSums[action] += similarity * reward
+                similaritySums[action] += similarity
+            }
+        }
+        return FloatArray(8) { action ->
+            if (similaritySums[action] <= 0f) 0f
+            else ((rewardSums[action] / similaritySums[action]).coerceIn(-1f, 1f) *
+                (similaritySums[action] / 3f).coerceIn(0f, 1f) * 0.40f)
+        }
+    }
+
     @Synchronized
     fun count(): Int {
         readableDatabase.rawQuery("SELECT COUNT(*) FROM experiences", null).use { cursor ->
