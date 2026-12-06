@@ -326,10 +326,11 @@ class MainActivity : Activity() {
             append("Última puntuación  ·  ").append(prefs.getString(SessionState.CLIMB_LAST_SCORE_LABEL, "Sin maniobras puntuadas")).append("\n")
             append("Maniobras intentadas  ·  ").append(prefs.getInt(SessionState.CLIMB_ATTEMPTS, 0)).append("\n")
             append("Subidas confirmadas  ·  ").append(prefs.getInt(SessionState.CLIMB_SUCCESSES, 0)).append("\n")
+            append("Mejor altura relativa  ·  ").append("%.3f".format(prefs.getFloat(SessionState.CLIMB_BEST_HEIGHT, 0f))).append("\n")
             append("Intentos sin avance  ·  ").append(prefs.getInt(SessionState.CLIMB_FAILURES, 0)).append("\n")
             append("Gestos completados por Android  ·  ").append(completedGestures).append("\n")
             append("Fotogramas analizados  ·  ").append(prefs.getInt(SessionState.FRAME_COUNT, 0)).append("\n\n")
-            append("Puntuación: subida grande +4, buena +2.5, progreso +1.4, pequeña +0.5; estancamiento resta de 0.65 a 1.9 y una caída resta 3.")
+            append("Puntuación: subida grande +4, buena +2.5, progreso +1.4, pequeña +0.5; recolocación útil +0.35; estancamiento resta de 0.65 a 1.9 y una caída resta 3. La subida se confirma en dos fotogramas.")
         }
     }
 
