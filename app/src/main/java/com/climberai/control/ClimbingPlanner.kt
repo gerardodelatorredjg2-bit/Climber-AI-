@@ -105,9 +105,7 @@ class ClimbingPlanner {
         failedAttempts = 0
         successfulMoves = 0
         attempts = 0
-        lastScoreChange = 0f
-        lastScoreLabel = "Esperando la primera maniobra."
-        bestRelativeHeight = Float.NEGATIVE_INFINITY
+        // Keep the all-session score, best height and last scored outcome across runs.
         fallCooldownUntil = 0L
         attemptedAnchors.clear()
         lastStatus = "Buscando personaje y terreno."
