@@ -29,7 +29,6 @@ import com.climberai.SessionState
 import com.climberai.control.AgentActionReceiver
 import com.climberai.control.ClimberAccessibilityService
 import com.climberai.learning.TinyAgent
-import com.climberai.playback.VideoActionSequence
 import com.climberai.vision.FrameEncoder
 import com.climberai.vision.SceneAnalyzer
 
@@ -42,8 +41,6 @@ class ClimberCaptureService : Service() {
         const val ACTION_STOP_CAPTURE = "com.climberai.STOP_CAPTURE"
         const val ACTION_START_COUNTDOWN = "com.climberai.START_COUNTDOWN"
         const val ACTION_CHECK_PENDING_START = "com.climberai.CHECK_PENDING_START"
-        const val ACTION_START_VIDEO_PLAYBACK = "com.climberai.START_VIDEO_PLAYBACK"
-        const val ACTION_STOP_VIDEO_PLAYBACK = "com.climberai.STOP_VIDEO_PLAYBACK"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
 
@@ -68,23 +65,12 @@ class ClimberCaptureService : Service() {
             context.startService(Intent(context, ClimberCaptureService::class.java).setAction(ACTION_CHECK_PENDING_START))
         }
 
-        fun startVideoPlayback(context: Context) {
-            context.startService(Intent(context, ClimberCaptureService::class.java).setAction(ACTION_START_VIDEO_PLAYBACK))
-        }
-
-        fun stopVideoPlayback(context: Context) {
-            context.startService(Intent(context, ClimberCaptureService::class.java).setAction(ACTION_STOP_VIDEO_PLAYBACK))
-        }
-
         fun requestStop(context: Context, reason: String) {
             SessionState.prefs(context).edit()
                 .putBoolean(SessionState.LEARNING, false)
                 .putBoolean(SessionState.START_PENDING, false)
                 .putBoolean(SessionState.COUNTDOWN_DONE, false)
                 .putInt(SessionState.COUNTDOWN_REMAINING, 0)
-                .putBoolean(SessionState.VIDEO_PLAYBACK_READY, false)
-                .putBoolean(SessionState.VIDEO_PLAYBACK_PENDING, false)
-                .putBoolean(SessionState.VIDEO_PLAYBACK_ACTIVE, false)
                 .putBoolean(SessionState.LOCKED, false)
                 .putBoolean(SessionState.CAPTURE_ACTIVE, false)
                 .putString(SessionState.STATUS, reason)
@@ -102,8 +88,6 @@ class ClimberCaptureService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var countdownRemaining = 3
     private var countdownRunnable: Runnable? = null
-    private var videoCountdownRemaining = 3
-    private var videoCountdownRunnable: Runnable? = null
     private var captureWidth = 0
     private var captureHeight = 0
     private var displayManager: DisplayManager? = null
@@ -129,8 +113,6 @@ class ClimberCaptureService : Service() {
             ACTION_REFRESH -> updateNotification()
             ACTION_START_COUNTDOWN -> beginStartCountdown()
             ACTION_CHECK_PENDING_START -> maybeActivatePendingLearning()
-            ACTION_START_VIDEO_PLAYBACK -> beginVideoPlayback()
-            ACTION_STOP_VIDEO_PLAYBACK -> stopVideoPlayback("Reproducción detenida por el usuario.")
         }
         return START_NOT_STICKY
     }
@@ -334,92 +316,6 @@ class ClimberCaptureService : Service() {
         updateNotification()
     }
 
-    private fun beginVideoPlayback() {
-        val prefs = SessionState.prefs(this)
-        if (!SessionState.isCaptureActive(this) ||
-            !SessionState.isLocked(this) ||
-            prefs.getString(SessionState.CONTROL_MODE, "ai") != SessionState.VIDEO_MODE
-        ) {
-            prefs.edit()
-                .putBoolean(SessionState.VIDEO_PLAYBACK_PENDING, false)
-                .putBoolean(SessionState.VIDEO_PLAYBACK_ACTIVE, false)
-                .putString(SessionState.STATUS, "Para reproducir el vídeo, activa la captura, detecta Getting Over It y confirma el juego.")
-                .apply()
-            updateNotification()
-            return
-        }
-        if (prefs.getBoolean(SessionState.VIDEO_PLAYBACK_ACTIVE, false) ||
-            prefs.getBoolean(SessionState.VIDEO_PLAYBACK_PENDING, false)
-        ) return
-
-        videoCountdownRunnable?.let { mainHandler.removeCallbacks(it) }
-        videoCountdownRemaining = 3
-        prefs.edit()
-            .putBoolean(SessionState.VIDEO_PLAYBACK_PENDING, true)
-            .putBoolean(SessionState.VIDEO_PLAYBACK_ACTIVE, false)
-            .putBoolean(SessionState.LEARNING, false)
-            .putInt(SessionState.VIDEO_PLAYBACK_PROGRESS, 0)
-            .putString(SessionState.STATUS, "Modo vídeo preparado. Abriendo el juego y esperando el primer plano…")
-            .apply()
-        updateNotification()
-        checkVideoPlaybackStart()
-    }
-
-    private fun checkVideoPlaybackStart() {
-        val prefs = SessionState.prefs(this)
-        if (!prefs.getBoolean(SessionState.VIDEO_PLAYBACK_PENDING, false)) return
-
-        if (!ClimberAccessibilityService.isGameForeground()) {
-            prefs.edit()
-                .putString(SessionState.STATUS, "Esperando a que Getting Over It esté visible para iniciar la ruta del vídeo.")
-                .apply()
-            updateNotification()
-            videoCountdownRunnable = Runnable { checkVideoPlaybackStart() }
-            mainHandler.postDelayed(videoCountdownRunnable!!, 500L)
-            return
-        }
-
-        if (videoCountdownRemaining > 0) {
-            prefs.edit()
-                .putString(SessionState.STATUS, "Reproducción del vídeo en " + videoCountdownRemaining + "…")
-                .apply()
-            updateNotification()
-            videoCountdownRemaining--
-            videoCountdownRunnable = Runnable { checkVideoPlaybackStart() }
-            mainHandler.postDelayed(videoCountdownRunnable!!, 1000L)
-            return
-        }
-
-        prefs.edit()
-            .putBoolean(SessionState.VIDEO_PLAYBACK_PENDING, false)
-            .putBoolean(SessionState.VIDEO_PLAYBACK_ACTIVE, true)
-            .putInt(SessionState.VIDEO_PLAYBACK_PROGRESS, 0)
-            .putString(SessionState.STATUS, "Reproduciendo recorrido del cursor del vídeo (59 s).")
-            .apply()
-        updateNotification()
-
-        val started = ClimberAccessibilityService.startVideoSequence(VideoActionSequence.points)
-        if (!started) {
-            prefs.edit()
-                .putBoolean(SessionState.VIDEO_PLAYBACK_ACTIVE, false)
-                .putString(SessionState.STATUS, "No se pudo iniciar el recorrido. Comprueba que el juego siga delante y que el control táctil esté activo.")
-                .apply()
-            updateNotification()
-        }
-    }
-
-    private fun stopVideoPlayback(reason: String) {
-        videoCountdownRunnable?.let { mainHandler.removeCallbacks(it) }
-        videoCountdownRunnable = null
-        SessionState.prefs(this).edit()
-            .putBoolean(SessionState.VIDEO_PLAYBACK_PENDING, false)
-            .putBoolean(SessionState.VIDEO_PLAYBACK_ACTIVE, false)
-            .putString(SessionState.STATUS, reason)
-            .apply()
-        ClimberAccessibilityService.stopVideoSequence()
-        updateNotification()
-    }
-
     private fun processFrame(image: android.media.Image) {
         if (!SessionState.isLocked(this) ||
             !SessionState.isLearning(this) ||
@@ -513,11 +409,8 @@ class ClimberCaptureService : Service() {
             .setContentText(
                 when {
                     pending != null -> "Detectado $pending · confirma para desbloquear"
-                    locked && prefs.getBoolean(SessionState.VIDEO_PLAYBACK_ACTIVE, false) -> status
-                    locked && prefs.getBoolean(SessionState.VIDEO_PLAYBACK_PENDING, false) -> status
-                    locked && prefs.getBoolean(SessionState.VIDEO_PLAYBACK_READY, false) -> status
                     locked && prefs.getBoolean(SessionState.START_PENDING, false) -> status
-                    locked && learning -> "Aprendiendo en $target"
+                    locked && learning -> "Control de escalada activo en $target"
                     locked -> "Juego bloqueado: $target · aprendizaje pausado"
                     else -> status
                 }
@@ -530,21 +423,11 @@ class ClimberCaptureService : Service() {
         if (pending != null) {
             builder.addAction(action("Confirmar juego", AgentActionReceiver.ACTION_CONFIRM_TARGET, 2))
             builder.addAction(action("Cancelar", AgentActionReceiver.ACTION_CANCEL_TARGET, 3))
-        } else if (locked && prefs.getBoolean(SessionState.VIDEO_PLAYBACK_PENDING, false)) {
-            builder.addAction(action("Detener vídeo", AgentActionReceiver.ACTION_STOP_VIDEO_PLAYBACK, 9))
-        } else if (locked && prefs.getBoolean(SessionState.VIDEO_PLAYBACK_ACTIVE, false)) {
-            builder.addAction(action("Detener vídeo", AgentActionReceiver.ACTION_STOP_VIDEO_PLAYBACK, 9))
-        } else if (locked && prefs.getBoolean(SessionState.VIDEO_PLAYBACK_READY, false)) {
-            builder.addAction(action("Reproducir vídeo", AgentActionReceiver.ACTION_START_VIDEO_PLAYBACK, 10))
         } else if (locked && prefs.getBoolean(SessionState.START_PENDING, false)) {
-            // Keep the startup countdown unskippable; only the stop action remains available.
-        } else if (locked && prefs.getString(SessionState.CONTROL_MODE, "ai") == SessionState.VIDEO_MODE) {
-            builder.addAction(action("Reproducir vídeo", AgentActionReceiver.ACTION_START_VIDEO_PLAYBACK, 10))
+            // The safe-start countdown has no touch actions until the game is in front.
         } else if (locked) {
-            builder.addAction(action("+1 progreso", AgentActionReceiver.ACTION_REWARD, 4))
-            builder.addAction(action("-1 caída", AgentActionReceiver.ACTION_PENALTY, 5))
             if (learning) builder.addAction(action("Pausar", AgentActionReceiver.ACTION_PAUSE, 6))
-            else builder.addAction(action("Aprender", AgentActionReceiver.ACTION_START_LEARNING, 7))
+            else builder.addAction(action("Iniciar IA", AgentActionReceiver.ACTION_START_LEARNING, 7))
         }
         builder.addAction(action("Detener", AgentActionReceiver.ACTION_STOP, 8))
         return builder.build()
@@ -595,15 +478,9 @@ class ClimberCaptureService : Service() {
         stopping = true
         countdownRunnable?.let { mainHandler.removeCallbacks(it) }
         countdownRunnable = null
-        videoCountdownRunnable?.let { mainHandler.removeCallbacks(it) }
-        videoCountdownRunnable = null
-        ClimberAccessibilityService.stopVideoSequence()
         stopProjection()
         SessionState.prefs(this).edit()
             .putBoolean(SessionState.CAPTURE_ACTIVE, false)
-            .putBoolean(SessionState.VIDEO_PLAYBACK_PENDING, false)
-            .putBoolean(SessionState.VIDEO_PLAYBACK_ACTIVE, false)
-            .putBoolean(SessionState.VIDEO_PLAYBACK_READY, false)
             .apply()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -612,9 +489,6 @@ class ClimberCaptureService : Service() {
     override fun onDestroy() {
         countdownRunnable?.let { mainHandler.removeCallbacks(it) }
         countdownRunnable = null
-        videoCountdownRunnable?.let { mainHandler.removeCallbacks(it) }
-        videoCountdownRunnable = null
-        ClimberAccessibilityService.stopVideoSequence()
         stopProjection()
         super.onDestroy()
     }
