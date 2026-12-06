@@ -23,6 +23,10 @@ class ClimberAccessibilityService : AccessibilityService() {
 
         fun isGameForeground(): Boolean = activeService?.isTargetForeground() == true
 
+        fun resetForegroundTracking() {
+            activeService?.lastObservedPackage = null
+        }
+
         fun performLearnedAction(action: Int, anchorX: Float? = null, anchorY: Float? = null): Boolean {
             return activeService?.performActionInternal(action, anchorX, anchorY) ?: false
         }
@@ -48,7 +52,9 @@ class ClimberAccessibilityService : AccessibilityService() {
         // Keep the foreground package current, including the first event that detects the game.
         if (packageName == EXPECTED_GAME_PACKAGE) {
             lastObservedPackage = packageName
-        } else if (packageName == "com.android.systemui" && locked) {
+        } else if (packageName == "com.android.systemui" &&
+            (locked || prefs.getBoolean(SessionState.START_PENDING, false))
+        ) {
             lastObservedPackage = packageName
         }
 
@@ -75,6 +81,7 @@ class ClimberAccessibilityService : AccessibilityService() {
         val target = prefs.getString(SessionState.TARGET_PACKAGE, null)
         if (packageName == target && target == EXPECTED_GAME_PACKAGE) {
             lastObservedPackage = packageName
+            ClimberCaptureService.checkPendingStart(this)
             return
         }
         // Android's notification shade is allowed, but it is never a valid gesture target.
@@ -121,14 +128,15 @@ class ClimberAccessibilityService : AccessibilityService() {
 
         val direction = ACTION_DIRECTIONS[action]
         val metrics = resources.displayMetrics
-        val startX = anchorX?.takeIf { it.isFinite() }?.coerceIn(0.06f, 0.94f)
+        val startX = anchorX?.takeIf { it.isFinite() }?.coerceIn(0.08f, 0.92f)
             ?.times(metrics.widthPixels) ?: metrics.widthPixels * 0.50f
-        val startY = anchorY?.takeIf { it.isFinite() }?.coerceIn(0.08f, 0.92f)
+        // Keep all touch paths inside the playable area, never on the system bars.
+        val startY = anchorY?.takeIf { it.isFinite() }?.coerceIn(0.18f, 0.82f)
             ?.times(metrics.heightPixels) ?: metrics.heightPixels * 0.68f
         val endX = (startX + direction.first * metrics.widthPixels * 0.22f)
-            .coerceIn(2f, metrics.widthPixels - 2f)
+            .coerceIn(metrics.widthPixels * 0.08f, metrics.widthPixels * 0.92f)
         val endY = (startY + direction.second * metrics.heightPixels * 0.22f)
-            .coerceIn(2f, metrics.heightPixels - 2f)
+            .coerceIn(metrics.heightPixels * 0.16f, metrics.heightPixels * 0.84f)
 
         prefs.edit().putString(
             SessionState.LAST_GESTURE_COORDS,
