@@ -19,4 +19,8 @@ class CaptureGeometryTest {
     @Test fun smallDisplayIsNotDistortedOrUpscaled() {
         assertEquals(CaptureGeometry.Size(360, 640), CaptureGeometry.scaledSize(360, 640))
     }
+
+    @Test fun analysisCadenceIsHalfSecond() {
+        assertEquals(500L, FrameCadence.ANALYSIS_INTERVAL_MS)
+    }
 }
