@@ -232,9 +232,10 @@ class ClimbingPlanner {
                 val rx = (point.x - playerXAtAttempt) * 1.45f
                 val ry = point.y - playerYAtAttempt
                 val radius = kotlin.math.hypot(rx, ry).coerceAtLeast(0.06f)
-                val arc = (0.075f / radius).coerceIn(0.30f, 0.90f)
-                val tangentX = (ry / radius) * arc * torqueDirection / 1.45f
-                val tangentY = -(rx / radius) * arc * torqueDirection
+                val level = ClimbRewardPolicy.levelForScore(totalScore)
+                val arcDistance = (0.045f + (level - 1) * 0.002f).coerceAtMost(0.055f)
+                val tangentX = (ry / radius) * arcDistance * torqueDirection / 1.45f
+                val tangentY = -(rx / radius) * arcDistance * torqueDirection
                 lastCursorX = (point.x + tangentX).coerceIn(0.05f, 0.95f)
                 lastCursorY = (point.y + tangentY).coerceIn(0.16f, 0.92f)
                 lastStatus = "Torque tangencial ${if (torqueDirection < 0f) "A" else "B"} · tracción alrededor del caldero."
