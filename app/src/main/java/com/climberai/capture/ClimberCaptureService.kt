@@ -35,6 +35,7 @@ class ClimberCaptureService : Service() {
     companion object {
         private const val CHANNEL_ID = "climber_session"
         private const val NOTIFICATION_ID = 7310
+        private const val FRAME_ANALYSIS_INTERVAL_MS = 500L
         const val ACTION_START_CAPTURE = "com.climberai.START_CAPTURE"
         const val ACTION_REFRESH = "com.climberai.REFRESH_NOTIFICATION"
         const val ACTION_STOP_CAPTURE = "com.climberai.STOP_CAPTURE"
@@ -340,7 +341,7 @@ class ClimberCaptureService : Service() {
         ) return
 
         val now = SystemClock.elapsedRealtime()
-        if (now - lastDecisionAt < 850L) return
+        if (now - lastDecisionAt < FRAME_ANALYSIS_INTERVAL_MS) return
         lastDecisionAt = now
 
         val analysis = try { SceneAnalyzer.analyze(image, now) } catch (error: Exception) {
