@@ -11,8 +11,8 @@ android {
         applicationId = "com.climberai"
         minSdk = 24
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.3.2"
+        versionCode = 6
+        versionName = "0.3.3"
     }
 
     signingConfigs {
@@ -33,6 +33,10 @@ android {
         jvmTarget = "17"
     }
 
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -42,5 +46,9 @@ android {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("release")
         }
+    }
+
+    dependencies {
+        testImplementation("junit:junit:4.13.2")
     }
 }
