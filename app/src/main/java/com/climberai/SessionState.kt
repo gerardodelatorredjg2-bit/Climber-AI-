@@ -11,6 +11,16 @@ object SessionState {
     const val LEARNING = "learning"
     const val CAPTURE_ACTIVE = "capture_active"
     const val STATUS = "status"
+    const val SCENE_STATUS = "scene_status"
+    const val SCENE_PLAYER = "scene_player"
+    const val SCENE_HAMMER = "scene_hammer"
+    const val SCENE_SUPPORT = "scene_support"
+    const val SCENE_ORIENTATION = "scene_orientation"
+    const val SCENE_REWARD = "scene_reward"
+    const val GESTURE_COUNT = "gesture_count"
+    const val LAST_GESTURE_RESULT = "last_gesture_result"
+    const val LAST_GESTURE_AT = "last_gesture_at"
+    const val FRAME_COUNT = "frame_count"
 
     fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
