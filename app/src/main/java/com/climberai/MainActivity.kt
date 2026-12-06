@@ -293,6 +293,8 @@ class MainActivity : Activity() {
             append("Accesibilidad  ·  ").append(if (isAccessibilityEnabled()) "ACTIVA" else "FALTA ACTIVAR").append("\n")
             append("Captura de pantalla  ·  ").append(if (SessionState.isCaptureActive(this@MainActivity)) "ACTIVA" else "INACTIVA").append("\n")
             append("Tamaño de captura  ·  ").append(captureSize).append("\n")
+            append("Ritmo de análisis  ·  cada 500 ms (máx. 2 fotogramas/s)\n")
+            append("Zona táctil  ·  mitad derecha (50–95%); izquierda bloqueada\n")
             append("Ventana realmente activa  ·  ").append(activeWindow).append("\n")
             append("Última aplicación real (sin cortina Android)  ·  ").append(lastForegroundApp).append("\n")
             append("Último evento de accesibilidad  ·  ").append(lastAccessibilityPackage).append("\n")
