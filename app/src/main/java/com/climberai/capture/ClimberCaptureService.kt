@@ -160,9 +160,9 @@ class ClimberCaptureService : Service() {
 
         SceneAnalyzer.reset()
         climbingPlanner.reset()
-        climbingPlanner.restoreTotalScore(
-            SessionState.prefs(this).getFloat(SessionState.CLIMB_TOTAL_SCORE, 0f)
-        )
+        val sessionPrefs = SessionState.prefs(this)
+        climbingPlanner.restoreTotalScore(sessionPrefs.getFloat(SessionState.CLIMB_TOTAL_SCORE, 0f))
+        climbingPlanner.restoreSupportBias(sessionPrefs.getString(SessionState.CLIMB_SUPPORT_BIAS, null))
         lastDecisionAt = 0L
 
         val displayMetrics = currentDisplayMetrics()
@@ -410,6 +410,7 @@ class ClimberCaptureService : Service() {
             .putInt(SessionState.CLIMB_SUCCESSES, updated.successfulMoves)
             .putInt(SessionState.CLIMB_FAILURES, updated.failedAttempts)
             .putFloat(SessionState.CLIMB_TOTAL_SCORE, updated.totalScore)
+            .putString(SessionState.CLIMB_SUPPORT_BIAS, climbingPlanner.exportSupportBias())
             .putFloat(SessionState.CLIMB_LAST_SCORE, updated.lastScoreChange)
             .putString(SessionState.CLIMB_LAST_SCORE_LABEL, updated.lastScoreLabel)
             .putInt(SessionState.CLIMB_LEVEL, updated.level)
