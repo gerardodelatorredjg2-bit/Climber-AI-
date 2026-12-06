@@ -5,7 +5,6 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
-import kotlin.math.PI
 
 data class TerrainSupport(
     val x: Float,
@@ -72,13 +71,6 @@ class ClimbingPlanner {
     private var playerYAtAttempt = 0f
     private var playerXAtAttempt = 0f
     private var contactRetries = 0
-    private var recoveryStep = 0
-    private var recoveryCenterX = 0f
-    private var recoveryCenterY = 0f
-    private var recoveryRadius = 0.18f
-    private var recoveryAngle = 0.0
-    private var recoveryLastX = 0f
-    private var recoveryLastY = 0f
     private var verificationAt = 0L
     private var firstVerifyHeight = 0f
     private var firstVerifyPlayerY = 0f
@@ -128,13 +120,6 @@ class ClimbingPlanner {
         playerYAtAttempt = 0f
         playerXAtAttempt = 0f
         contactRetries = 0
-        recoveryStep = 0
-        recoveryCenterX = 0f
-        recoveryCenterY = 0f
-        recoveryRadius = 0.18f
-        recoveryAngle = 0.0
-        recoveryLastX = 0f
-        recoveryLastY = 0f
         verificationAt = 0L
         firstVerifyHeight = 0f
         firstVerifyPlayerY = 0f
