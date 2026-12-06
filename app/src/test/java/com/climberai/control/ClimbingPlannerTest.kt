@@ -1,0 +1,100 @@
+package com.climberai.control
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ClimbingPlannerTest {
+    private fun observation(
+        supports: List<TerrainSupport>,
+        relativeHeight: Float = 0.08f,
+        verticalDelta: Float = 0f,
+        fall: Boolean = false
+    ) = ClimbObservation(
+        playerDetected = true,
+        playerX = 0.50f,
+        playerY = 0.62f,
+        playerConfidence = 0.85f,
+        hammerDetected = true,
+        hammerX = 0.62f,
+        hammerY = 0.68f,
+        supports = supports,
+        relativeHeight = relativeHeight,
+        verticalDelta = verticalDelta,
+        fallDetected = fall
+    )
+
+    @Test fun noReliableSupportMeansNoTouch() {
+        val planner = ClimbingPlanner()
+        val plan = planner.next(
+            observation(listOf(TerrainSupport(0.96f, 0.22f, "rock", 0.9f))),
+            0L
+        )
+        assertNull(plan)
+        assertTrue(planner.status().contains("No encuentro"))
+    }
+
+    @Test fun firstMoveTargetsReachableSupportNotRandomDirection() {
+        val planner = ClimbingPlanner()
+        val support = TerrainSupport(0.62f, 0.70f, "rock", 0.8f)
+        val plan = planner.next(observation(listOf(support)), 0L)
+        assertNotNull(plan)
+        assertEquals(0.62f, plan!!.toX, 0.0001f)
+        assertEquals(0.70f, plan.toY, 0.0001f)
+        assertEquals("COLOCAR MARTILLO", plan.phase)
+        assertTrue(plan.keepTouch)
+    }
+
+    @Test fun contactPressPullReleaseAndObservationAreOrdered() {
+        val planner = ClimbingPlanner()
+        val support = TerrainSupport(0.62f, 0.70f, "wood", 0.8f)
+        val scene = observation(listOf(support))
+
+        assertEquals("COLOCAR MARTILLO", planner.next(scene, 0L)!!.phase)
+        assertEquals("CARGAR APOYO", planner.next(scene, 800L)!!.phase)
+        assertEquals("EMPUJAR / TIRAR", planner.next(scene, 1600L)!!.phase)
+        val release = planner.next(scene, 2400L)!!
+        assertEquals("SOLTAR Y OBSERVAR", release.phase)
+        assertTrue(!release.keepTouch)
+
+        planner.next(observation(listOf(support), relativeHeight = 0.11f), 3000L)
+        assertEquals(1, planner.stats().second)
+        assertEquals(1, planner.stats().first)
+    }
+
+    @Test fun failedAttemptChangesSidePreference() {
+        val planner = ClimbingPlanner()
+        val right = TerrainSupport(0.62f, 0.70f, "rock", 0.8f)
+        val left = TerrainSupport(0.38f, 0.70f, "rock", 0.8f)
+        val scene = observation(listOf(right, left))
+
+        val first = planner.next(scene, 0L)!!
+        assertEquals(right.x, first.toX, 0.0001f)
+
+        planner.next(scene, 800L)
+        planner.next(scene, 1600L)
+        planner.next(scene, 2400L)
+        planner.next(scene, 3000L)
+        assertEquals(1, planner.stats().third)
+
+        val second = planner.next(scene, 4000L)!!
+        assertEquals(left.x, second.toX, 0.0001f)
+    }
+
+    @Test fun fallCountsAsFailedAttemptAndPlannerKeepsSearching() {
+        val planner = ClimbingPlanner()
+        val support = TerrainSupport(0.62f, 0.70f, "rock", 0.8f)
+        val scene = observation(listOf(support))
+
+        planner.next(scene, 0L)
+        planner.next(scene, 800L)
+        planner.next(scene, 1600L)
+        planner.next(scene, 2400L)
+        planner.next(observation(listOf(support), fall = true), 3000L)
+
+        assertEquals(1, planner.stats().third)
+        assertEquals("BUSCAR APOYO", planner.phase())
+    }
+}
