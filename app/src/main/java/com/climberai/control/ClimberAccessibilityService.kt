@@ -203,6 +203,7 @@ class ClimberAccessibilityService : AccessibilityService() {
         if (!isTargetForeground() || !SessionState.isLearning(this)) {
             gestureInFlight = false
             prefs.edit()
+                .putBoolean(SessionState.CLIMB_GESTURE_FAILED, true)
                 .putString(SessionState.LAST_GESTURE_RESULT, "toque cancelado: Getting Over It no es la ventana activa")
                 .apply()
             return false
@@ -236,7 +237,10 @@ class ClimberAccessibilityService : AccessibilityService() {
         } catch (error: Exception) {
             gestureInFlight = false
             aiStroke = null
-            prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "no se pudo crear el toque: ${error.message}").apply()
+            prefs.edit()
+                .putBoolean(SessionState.CLIMB_GESTURE_FAILED, true)
+                .putString(SessionState.LAST_GESTURE_RESULT, "no se pudo crear el toque: ${error.message}")
+                .apply()
             return false
         }
 
