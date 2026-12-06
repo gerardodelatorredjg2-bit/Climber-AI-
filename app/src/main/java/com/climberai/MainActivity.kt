@@ -164,7 +164,7 @@ class MainActivity : Activity() {
         }
         page.addView(visionView, matchWrap())
 
-        addSectionHeader(page, "PLAN DE ESCALADA", "Busca apoyos físicos, prueba una maniobra y mide el movimiento del caldero")
+        addSectionHeader(page, "PLAN DE ESCALADA Y PROGRESIÓN", "La puntuación depende de la altura ganada, no de cuántos toques envía Android")
         statsView = label("Cargando estadísticas…", 13f, muted, false).apply {
             setPadding(dp(16), dp(15), dp(16), dp(15))
             background = rounded(panel, 0xFF263747.toInt(), 18)
@@ -314,12 +314,21 @@ class MainActivity : Activity() {
             append("Fase del controlador  ·  ").append(prefs.getString(SessionState.CLIMB_PHASE, "BUSCAR APOYO")).append("\n")
             append("Estado del plan  ·  ").append(prefs.getString(SessionState.CLIMB_STATUS, "Esperando análisis de escena"))
         }
+        val climbScore = prefs.getFloat(SessionState.CLIMB_TOTAL_SCORE, 0f)
+        val climbLevel = prefs.getInt(SessionState.CLIMB_LEVEL, 1)
+        val nextLevelPoints = com.climberai.control.ClimbRewardPolicy.pointsToNextLevel(climbScore)
         statsView.text = buildString {
+            append("PUNTUACIÓN  ·  ").append("%.1f".format(climbScore)).append(" puntos").append("\n")
+            append("NIVEL  ·  ").append(com.climberai.control.ClimbRewardPolicy.levelName(climbLevel)).append(" (").append(climbLevel).append("/6)").append("\n")
+            if (nextLevelPoints > 0f) append("Para el siguiente nivel  ·  ").append("%.1f".format(nextLevelPoints)).append(" puntos").append("\n")
+            else append("Progresión  ·  nivel máximo alcanzado").append("\n")
+            append("Última puntuación  ·  ").append(prefs.getString(SessionState.CLIMB_LAST_SCORE_LABEL, "Sin maniobras puntuadas")).append("\n")
             append("Maniobras intentadas  ·  ").append(prefs.getInt(SessionState.CLIMB_ATTEMPTS, 0)).append("\n")
-            append("Avances medidos  ·  ").append(prefs.getInt(SessionState.CLIMB_SUCCESSES, 0)).append("\n")
-            append("Intentos sin avance / fallidos  ·  ").append(prefs.getInt(SessionState.CLIMB_FAILURES, 0)).append("\n")
+            append("Subidas confirmadas  ·  ").append(prefs.getInt(SessionState.CLIMB_SUCCESSES, 0)).append("\n")
+            append("Intentos sin avance  ·  ").append(prefs.getInt(SessionState.CLIMB_FAILURES, 0)).append("\n")
             append("Gestos completados por Android  ·  ").append(completedGestures).append("\n")
-            append("Fotogramas analizados  ·  ").append(prefs.getInt(SessionState.FRAME_COUNT, 0))
+            append("Fotogramas analizados  ·  ").append(prefs.getInt(SessionState.FRAME_COUNT, 0)).append("\n\n")
+            append("Puntuación: subida grande +4, buena +2.5, progreso +1.4, pequeña +0.5; estancamiento resta de 0.65 a 1.9 y una caída resta 3.")
         }
     }
 
