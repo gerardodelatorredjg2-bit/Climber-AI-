@@ -218,14 +218,10 @@ class ClimberAccessibilityService : AccessibilityService() {
         val width = metrics.widthPixels.coerceAtLeast(1)
         val height = metrics.heightPixels.coerceAtLeast(1)
 
-        // The planner may reason about the whole image, but this game accepts input
-        // only in the right half. Apply the clamp again at the final dispatch boundary.
-        val startNormalizedX = aiLastX?.div(width.toFloat()) ?: plan.fromX
-        val startX = TouchRegion.toScreenPixelX(startNormalizedX, width)
-            .coerceIn(1f, (width - 1).coerceAtLeast(1).toFloat())
+        // Gestures are allowed across the full game surface in both directions.
+        val startX = aiLastX ?: (plan.fromX.coerceIn(0.04f, 0.96f) * width)
         val startY = aiLastY ?: (plan.fromY.coerceIn(0.16f, 0.92f) * height)
-        val endX = TouchRegion.toScreenPixelX(plan.toX, width)
-            .coerceIn(1f, (width - 1).coerceAtLeast(1).toFloat())
+        val endX = (plan.toX.coerceIn(0.04f, 0.96f) * width).coerceIn(1f, width - 1f)
         val endY = (plan.toY.coerceIn(0.16f, 0.92f) * height).coerceIn(1f, height - 1f)
 
         val path = Path().apply {
