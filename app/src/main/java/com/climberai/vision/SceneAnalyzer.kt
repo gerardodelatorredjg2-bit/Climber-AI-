@@ -19,6 +19,8 @@ object SceneAnalyzer {
         val playerConfidence: Float,
         val hammerDetected: Boolean,
         val hammerAngle: Float,
+        val hammerX: Float,
+        val hammerY: Float,
         val hammerConfidence: Float,
         val platformDetected: Boolean,
         val platformY: Float,
@@ -35,6 +37,8 @@ object SceneAnalyzer {
     private var previousY: Float? = null
     private var lastRewardAt = 0L
     private var lastFallAt = 0L
+    private var lastPlayerSeenAt = 0L
+    private var missingFrames = 0
     private var stableSince = 0L
 
     @Synchronized
@@ -43,6 +47,8 @@ object SceneAnalyzer {
         previousY = null
         lastRewardAt = 0L
         lastFallAt = 0L
+        lastPlayerSeenAt = 0L
+        missingFrames = 0
         stableSince = 0L
     }
 
@@ -123,6 +129,8 @@ object SceneAnalyzer {
         var hammerDetected = false
         var hammerAngle = 0f
         var hammerConfidence = 0f
+        var hammerX = px
+        var hammerY = py
         if (playerDetected) {
             var bestScore = 0f
             var bestAngle = 0f
@@ -154,6 +162,10 @@ object SceneAnalyzer {
             hammerConfidence = (bestScore * 3.5f).coerceIn(0f, 0.95f)
             hammerDetected = hammerConfidence >= 0.14f
             hammerAngle = bestAngle * 180f / Math.PI.toFloat()
+            if (hammerDetected) {
+                hammerX = (px + cos(bestAngle) * 17f / (W - 1)).coerceIn(0f, 1f)
+                hammerY = (py + sin(bestAngle) * 17f / (H - 1)).coerceIn(0f, 1f)
+            }
         }
 
         var platformDetected = false
@@ -196,8 +208,17 @@ object SceneAnalyzer {
         val oldY = previousY
         val dx = if (playerDetected && oldX != null) px - oldX else 0f
         val dy = if (playerDetected && oldY != null) py - oldY else 0f
-        val fallDetected = playerDetected && oldY != null && dy > 0.075f &&
-            playerConfidence >= 0.28f && now - lastFallAt > 2500L
+        if (playerDetected) {
+            missingFrames = 0
+            lastPlayerSeenAt = now
+        } else {
+            missingFrames++
+        }
+        val suddenDrop = playerDetected && oldY != null && dy > 0.075f &&
+            playerConfidence >= 0.28f
+        val disappeared = !playerDetected && missingFrames >= 4 && oldY != null &&
+            oldY > 0.42f && lastPlayerSeenAt > 0L && now - lastPlayerSeenAt > 2500L
+        val fallDetected = (suddenDrop || disappeared) && now - lastFallAt > 2500L
 
         var reward = 0f
         if (fallDetected) {
@@ -233,6 +254,10 @@ object SceneAnalyzer {
         if (playerDetected) {
             previousX = px
             previousY = py
+        } else if (fallDetected) {
+            previousX = null
+            previousY = null
+            missingFrames = 0
         }
 
         val description = when {
@@ -245,7 +270,7 @@ object SceneAnalyzer {
 
         return Result(
             playerDetected, px, py, playerConfidence,
-            hammerDetected, hammerAngle, hammerConfidence,
+            hammerDetected, hammerAngle, hammerX, hammerY, hammerConfidence,
             platformDetected, platformY, cliffRisk, fallDetected,
             orientation, reward, description
         )
