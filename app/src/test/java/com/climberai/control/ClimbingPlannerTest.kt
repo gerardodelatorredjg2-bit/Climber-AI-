@@ -158,8 +158,8 @@ class ClimbingPlannerTest {
 
     @Test fun repeatedStagnationTriggersEightSegmentCircularRecoverySweep() {
         val planner = ClimbingPlanner()
-        val right = TerrainSupport(0.62f, 0.70f, "rock", 0.9f)
-        val left = TerrainSupport(0.38f, 0.70f, "tree", 0.9f)
+        val right = TerrainSupport(0.55f, 0.70f, "rock", 0.9f)
+        val left = TerrainSupport(0.69f, 0.70f, "tree", 0.9f)
         val scene = observation(listOf(right, left))
 
         // First unsuccessful anchor.
