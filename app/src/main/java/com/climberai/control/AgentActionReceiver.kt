@@ -15,15 +15,19 @@ class AgentActionReceiver : BroadcastReceiver() {
         when (action) {
             ACTION_CONFIRM_TARGET -> {
                 val pending = prefs.getString(SessionState.PENDING_PACKAGE, null) ?: return
+                ClimberAccessibilityService.resetForegroundTracking()
                 prefs.edit()
                     .putString(SessionState.TARGET_PACKAGE, pending)
                     .putString(SessionState.PENDING_PACKAGE, null)
                     .putBoolean(SessionState.LOCKED, true)
-                    .putBoolean(SessionState.LEARNING, true)
-                    .putString(SessionState.LAST_GESTURE_RESULT, "esperando a que Getting Over It vuelva al primer plano")
-                    .putString(SessionState.STATUS, "Juego confirmado: aprendizaje automático activo.")
+                    .putBoolean(SessionState.LEARNING, false)
+                    .putBoolean(SessionState.START_PENDING, true)
+                    .putBoolean(SessionState.COUNTDOWN_DONE, false)
+                    .putInt(SessionState.COUNTDOWN_REMAINING, 3)
+                    .putString(SessionState.LAST_GESTURE_RESULT, "bloqueado durante la cuenta atrás y hasta volver al juego")
+                    .putString(SessionState.STATUS, "Cuenta atrás: 3…")
                     .apply()
-                ClimberCaptureService.refreshNotification(context)
+                ClimberCaptureService.startCountdown(context)
             }
             ACTION_CANCEL_TARGET -> {
                 prefs.edit()
@@ -31,6 +35,9 @@ class AgentActionReceiver : BroadcastReceiver() {
                     .putBoolean(SessionState.AWAITING_TARGET, false)
                     .putBoolean(SessionState.LOCKED, false)
                     .putBoolean(SessionState.LEARNING, false)
+                    .putBoolean(SessionState.START_PENDING, false)
+                    .putBoolean(SessionState.COUNTDOWN_DONE, false)
+                    .putInt(SessionState.COUNTDOWN_REMAINING, 0)
                     .putString(SessionState.STATUS, "Detección cancelada")
                     .apply()
                 ClimberCaptureService.refreshNotification(context)
@@ -46,12 +53,18 @@ class AgentActionReceiver : BroadcastReceiver() {
             ACTION_START_LEARNING -> {
                 if (SessionState.isLocked(context)) {
                     prefs.edit().putBoolean(SessionState.LEARNING, true)
+                        .putBoolean(SessionState.START_PENDING, false)
+                        .putBoolean(SessionState.COUNTDOWN_DONE, false)
+                        .putInt(SessionState.COUNTDOWN_REMAINING, 0)
                         .putString(SessionState.STATUS, "Aprendizaje activo").apply()
                 }
                 ClimberCaptureService.refreshNotification(context)
             }
             ACTION_PAUSE -> {
                 prefs.edit().putBoolean(SessionState.LEARNING, false)
+                    .putBoolean(SessionState.START_PENDING, false)
+                    .putBoolean(SessionState.COUNTDOWN_DONE, false)
+                    .putInt(SessionState.COUNTDOWN_REMAINING, 0)
                     .putString(SessionState.STATUS, "Aprendizaje pausado").apply()
                 ClimberCaptureService.refreshNotification(context)
             }
@@ -60,6 +73,9 @@ class AgentActionReceiver : BroadcastReceiver() {
                     .putBoolean(SessionState.AWAITING_TARGET, false)
                     .putBoolean(SessionState.LOCKED, false)
                     .putBoolean(SessionState.LEARNING, false)
+                    .putBoolean(SessionState.START_PENDING, false)
+                    .putBoolean(SessionState.COUNTDOWN_DONE, false)
+                    .putInt(SessionState.COUNTDOWN_REMAINING, 0)
                     .putString(SessionState.PENDING_PACKAGE, null)
                     .putString(SessionState.TARGET_PACKAGE, null)
                     .putString(SessionState.STATUS, "Detenido desde la notificación")
