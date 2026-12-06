@@ -307,7 +307,8 @@ object SceneAnalyzer {
             missingFrames = 0
         }
 
-        val cauldronOrBodyDetected = colourPot != null || shapeBody != null\n        val description = when {
+        val cauldronOrBodyDetected = colourPot != null || shapeBody != null
+        val description = when {
             !playerDetected -> "No se detecta el caldero/personaje · IA en espera"
             supports.isEmpty() -> "Personaje detectado · buscando suelo, roca o rama alcanzable"
             fallDetected -> "Caída probable · preparando recuperación"
