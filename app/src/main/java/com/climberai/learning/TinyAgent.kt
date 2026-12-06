@@ -90,13 +90,14 @@ class TinyAgent private constructor(context: Context) {
             hidden[h] = tanh(sum.toDouble()).toFloat()
         }
 
+        val memoryBias = store.actionBias(state)
         val logits = FloatArray(ACTIONS)
         var maxLogit = Float.NEGATIVE_INFINITY
         for (a in 0 until ACTIONS) {
             var value = weights[B2_OFFSET + a]
             val offset = W2_OFFSET + a * HIDDEN
             for (h in 0 until HIDDEN) value += weights[offset + h] * hidden[h]
-            logits[a] = value
+            logits[a] = value + memoryBias[a]
             if (value > maxLogit) maxLogit = value
         }
 
