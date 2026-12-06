@@ -373,6 +373,9 @@ object SceneAnalyzer {
     ): List<TerrainSupport> {
         val solid = BooleanArray(width * height)
         val woodMask = BooleanArray(width * height)
+        val barkMask = BooleanArray(width * height)
+        val treeMask = BooleanArray(width * height)
+        val branchMask = BooleanArray(width * height)
         for (i in solid.indices) {
             val r = red[i]
             val g = green[i]
@@ -380,10 +383,73 @@ object SceneAnalyzer {
             val l = gray[i]
             val warmRock = r > 0.25f && r > g * 1.035f && g > b * 1.035f && l > 0.24f
             val grayRock = l > 0.28f && abs(r - g) < 0.13f && abs(g - b) < 0.16f
-            // Bark varies from brown to grey-brown, so do not require a strong red/green split.
+            // Tight brown mask for loose wood; broad bark is accepted only as a coherent structure.
             val wood = r > g * 1.025f && g > b * 1.02f && r < 0.82f && l in 0.10f..0.72f
+            barkMask[i] = !blockedMask[i] && r > b * 1.12f && g > b * 1.08f &&
+                l in 0.12f..0.66f && r > g * 0.70f && r < g * 1.40f
             woodMask[i] = wood && !blockedMask[i]
             solid[i] = !blockedMask[i] && (warmRock || grayRock || wood)
+        }
+
+        // A tree trunk is a narrow, continuous bark-coloured vertical run.
+        for (x in 3 until width - 3) {
+            var runStart = -1
+            for (y in maxOf(playTop, 8) until height - 2) {
+                if (barkMask[y * width + x]) {
+                    if (runStart < 0) runStart = y
+                } else if (runStart >= 0) {
+                    val runLength = y - runStart
+                    if (runLength >= 8) {
+                        for (yy in runStart until y) {
+                            var widthCount = 0
+                            for (xx in (x - 2)..(x + 2)) {
+                                if (barkMask[yy * width + xx]) widthCount++
+                            }
+                            if (widthCount in 1..5) treeMask[yy * width + x] = true
+                        }
+                    }
+                    runStart = -1
+                }
+            }
+            if (runStart >= 0 && height - 2 - runStart >= 8) {
+                for (yy in runStart until height - 2) {
+                    var widthCount = 0
+                    for (xx in (x - 2)..(x + 2)) {
+                        if (barkMask[yy * width + xx]) widthCount++
+                    }
+                    if (widthCount in 1..5) treeMask[yy * width + x] = true
+                }
+            }
+        }
+
+        // Branches are short horizontal bark runs, not wide flat rock ledges.
+        for (y in maxOf(playTop, 8) until height - 2) {
+            var runStart = -1
+            for (x in 3 until width - 3) {
+                if (barkMask[y * width + x]) {
+                    if (runStart < 0) runStart = x
+                } else if (runStart >= 0) {
+                    val runLength = x - runStart
+                    if (runLength in 6..26) {
+                        for (xx in runStart until x) branchMask[y * width + xx] = true
+                    }
+                    runStart = -1
+                }
+            }
+            if (runStart >= 0) {
+                val runLength = width - 3 - runStart
+                if (runLength in 6..26) {
+                    for (xx in runStart until width - 3) branchMask[y * width + xx] = true
+                }
+            }
+        }
+
+        for (i in solid.indices) {
+            if (blockedMask[i]) continue
+            if (treeMask[i] || branchMask[i]) {
+                solid[i] = true
+                woodMask[i] = true
+            }
         }
 
         val bestByCell = HashMap<Int, TerrainSupport>()
