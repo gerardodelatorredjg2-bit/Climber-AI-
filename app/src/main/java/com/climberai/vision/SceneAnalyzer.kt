@@ -410,7 +410,9 @@ object SceneAnalyzer {
                 if (neighbours < 3) continue
                 val verticalGradient = abs(gray[(y + 1) * width + x] - gray[(y - 1) * width + x])
                 val horizontalGradient = abs(gray[y * width + x + 1] - gray[y * width + x - 1])
-                val confidence = (0.36f + neighbours * 0.035f + (verticalGradient + horizontalGradient) * 0.45f)
+                val edgeStrength = verticalGradient + horizontalGradient
+                if (edgeStrength < 0.055f) continue
+                val confidence = (0.36f + neighbours * 0.035f + edgeStrength * 0.45f)
                     .coerceIn(0.25f, 0.92f)
                 val pointX = x.toFloat() / (width - 1)
                 val pointY = y.toFloat() / (height - 1)
