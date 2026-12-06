@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
 import android.content.pm.ServiceInfo
 import com.climberai.MainActivity
@@ -189,7 +190,7 @@ class ClimberCaptureService : Service() {
             prefs.edit()
                 .putInt(SessionState.COUNTDOWN_REMAINING, 0)
                 .putBoolean(SessionState.COUNTDOWN_DONE, true)
-                .putString(SessionState.STATUS, "3, 2, 1… Cuenta atrás terminada. Esperando a que el juego esté en primer plano.")
+                .putString(SessionState.STATUS, "Cuenta atrás completada. Esperando a que el juego esté en primer plano.")
                 .apply()
             updateNotification()
             maybeActivatePendingLearning()
