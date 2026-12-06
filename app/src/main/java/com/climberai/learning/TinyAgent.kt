@@ -6,6 +6,8 @@ import com.climberai.vision.FrameEncoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.random.Random
+import kotlin.math.exp
+import kotlin.math.tanh
 
 data class AgentStats(
     val experiences: Int,
@@ -14,21 +16,27 @@ data class AgentStats(
 )
 
 /**
- * A tiny on-device linear action-value model.
+ * Small neural policy that runs entirely on the phone:
+ * 96 grayscale inputs -> 16 tanh neurons -> 8 gesture choices.
  *
- * This is intentionally a starter learner, not a pretrained game-playing model.
- * The user supplies reward feedback from the notification (+1 for progress,
- * -1 for a fall/bad move). Weights and experiences remain in app-private storage.
+ * Notification feedback (+1 for progress, -1 for a fall/bad move) applies a
+ * REINFORCE-style policy update. This is a learning prototype, not pretrained.
  */
 class TinyAgent private constructor(context: Context) {
     companion object {
         private const val PREFS = "climber_model"
-        private const val WEIGHTS_KEY = "weights_v1"
+        private const val WEIGHTS_KEY = "neural_weights_v1"
         private const val UPDATES_KEY = "updates"
         private const val REWARD_KEY = "total_reward"
+        private const val INPUTS = FrameEncoder.FEATURE_COUNT
+        private const val HIDDEN = 16
         private const val ACTIONS = 8
-        private const val INPUTS = FrameEncoder.FEATURE_COUNT + 1 // plus bias
-        private const val LEARNING_RATE = 0.025f
+        private const val W1_SIZE = HIDDEN * INPUTS
+        private const val B1_OFFSET = W1_SIZE
+        private const val W2_OFFSET = B1_OFFSET + HIDDEN
+        private const val B2_OFFSET = W2_OFFSET + ACTIONS * HIDDEN
+        private const val PARAMS = B2_OFFSET + ACTIONS
+        private const val LEARNING_RATE = 0.008f
 
         @Volatile private var instance: TinyAgent? = null
 
@@ -39,51 +47,70 @@ class TinyAgent private constructor(context: Context) {
         }
 
         fun reward(context: Context, amount: Float) = initialize(context).giveReward(amount)
-
         fun stats(context: Context): AgentStats = initialize(context).getStats()
     }
 
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val store = ExperienceStore(appContext)
-    private val weights = FloatArray(ACTIONS * INPUTS)
-    private var latestState: FloatArray? = null
+    private val weights = FloatArray(PARAMS)
     private var previousState: FloatArray? = null
+    private var previousHidden: FloatArray? = null
+    private var previousProbabilities: FloatArray? = null
     private var previousAction: Int = -1
 
     init {
         loadWeights()
+        if (prefs.getString(WEIGHTS_KEY, null) == null) initializeWeights()
     }
 
     @Synchronized
     fun chooseAction(frameFeatures: FloatArray): Int {
-        val state = FloatArray(INPUTS)
-        for (i in 0 until FrameEncoder.FEATURE_COUNT) {
-            state[i] = frameFeatures.getOrElse(i) { 0f }.coerceIn(-1f, 1f)
+        val state = FloatArray(INPUTS) { i ->
+            frameFeatures.getOrElse(i) { 0f }.coerceIn(-1f, 1f)
         }
-        state[INPUTS - 1] = 1f
-        latestState = state
+        val hidden = FloatArray(HIDDEN)
+        for (h in 0 until HIDDEN) {
+            var sum = weights[B1_OFFSET + h]
+            val offset = h * INPUTS
+            for (i in 0 until INPUTS) sum += weights[offset + i] * state[i]
+            hidden[h] = tanh(sum.toDouble()).toFloat()
+        }
 
-        val updates = prefs.getLong(UPDATES_KEY, 0L)
-        val epsilon = (0.30f - updates / 10000f).coerceIn(0.10f, 0.30f)
-        val action = if (Random.nextFloat() < epsilon) {
-            Random.nextInt(ACTIONS)
-        } else {
-            var bestAction = 0
-            var bestValue = Float.NEGATIVE_INFINITY
-            for (a in 0 until ACTIONS) {
-                var value = 0f
-                val offset = a * INPUTS
-                for (i in 0 until INPUTS) value += weights[offset + i] * state[i]
-                if (value > bestValue) {
-                    bestValue = value
-                    bestAction = a
-                }
+        val logits = FloatArray(ACTIONS)
+        var maxLogit = Float.NEGATIVE_INFINITY
+        for (a in 0 until ACTIONS) {
+            var value = weights[B2_OFFSET + a]
+            val offset = W2_OFFSET + a * HIDDEN
+            for (h in 0 until HIDDEN) value += weights[offset + h] * hidden[h]
+            logits[a] = value
+            if (value > maxLogit) maxLogit = value
+        }
+
+        val probabilities = FloatArray(ACTIONS)
+        var total = 0f
+        for (a in 0 until ACTIONS) {
+            probabilities[a] = exp((logits[a] - maxLogit).coerceIn(-20f, 20f))
+            total += probabilities[a]
+        }
+        if (total > 0f) for (a in 0 until ACTIONS) probabilities[a] /= total
+        else for (a in 0 until ACTIONS) probabilities[a] = 1f / ACTIONS
+
+        // Sample the policy instead of always taking its top action, so it explores.
+        val draw = Random.nextFloat()
+        var cumulative = 0f
+        var action = ACTIONS - 1
+        for (a in 0 until ACTIONS) {
+            cumulative += probabilities[a]
+            if (draw <= cumulative) {
+                action = a
+                break
             }
-            bestAction
         }
 
-        previousState = state.copyOf()
+        previousState = state
+        previousHidden = hidden
+        previousProbabilities = probabilities
         previousAction = action
         return action
     }
@@ -91,13 +118,37 @@ class TinyAgent private constructor(context: Context) {
     @Synchronized
     fun giveReward(reward: Float) {
         val state = previousState ?: return
+        val hidden = previousHidden ?: return
+        val probabilities = previousProbabilities ?: return
         val action = previousAction
         if (action !in 0 until ACTIONS) return
 
-        val offset = action * INPUTS
-        for (i in 0 until INPUTS) {
-            weights[offset + i] = (weights[offset + i] + LEARNING_RATE * reward * state[i])
-                .coerceIn(-3f, 3f)
+        // Gradient of log(policy(action | image)) multiplied by the reward.
+        val outputDelta = FloatArray(ACTIONS) { a ->
+            ((if (a == action) 1f else 0f) - probabilities[a]) * reward
+        }
+        val hiddenDelta = FloatArray(HIDDEN)
+        for (h in 0 until HIDDEN) {
+            var sum = 0f
+            for (a in 0 until ACTIONS) {
+                sum += outputDelta[a] * weights[W2_OFFSET + a * HIDDEN + h]
+            }
+            hiddenDelta[h] = sum * (1f - hidden[h] * hidden[h])
+        }
+
+        for (a in 0 until ACTIONS) {
+            val offset = W2_OFFSET + a * HIDDEN
+            for (h in 0 until HIDDEN) {
+                weights[offset + h] = clamp(weights[offset + h] + LEARNING_RATE * outputDelta[a] * hidden[h])
+            }
+            weights[B2_OFFSET + a] = clamp(weights[B2_OFFSET + a] + LEARNING_RATE * outputDelta[a])
+        }
+        for (h in 0 until HIDDEN) {
+            val offset = h * INPUTS
+            for (i in 0 until INPUTS) {
+                weights[offset + i] = clamp(weights[offset + i] + LEARNING_RATE * hiddenDelta[h] * state[i])
+            }
+            weights[B1_OFFSET + h] = clamp(weights[B1_OFFSET + h] + LEARNING_RATE * hiddenDelta[h])
         }
 
         store.add(state, action, reward)
@@ -108,7 +159,10 @@ class TinyAgent private constructor(context: Context) {
             .putLong(UPDATES_KEY, newUpdates)
             .putFloat(REWARD_KEY, newTotal)
             .apply()
+
         previousState = null
+        previousHidden = null
+        previousProbabilities = null
         previousAction = -1
     }
 
@@ -119,6 +173,15 @@ class TinyAgent private constructor(context: Context) {
         totalReward = prefs.getFloat(REWARD_KEY, 0f)
     )
 
+    private fun initializeWeights() {
+        val scale1 = 0.12f
+        val scale2 = 0.10f
+        for (i in 0 until W1_SIZE) weights[i] = (Random.nextFloat() * 2f - 1f) * scale1
+        for (i in W2_OFFSET until B2_OFFSET) weights[i] = (Random.nextFloat() * 2f - 1f) * scale2
+    }
+
+    private fun clamp(value: Float) = value.coerceIn(-2.5f, 2.5f)
+
     private fun loadWeights() {
         val encoded = prefs.getString(WEIGHTS_KEY, null) ?: return
         try {
@@ -127,7 +190,7 @@ class TinyAgent private constructor(context: Context) {
             val count = minOf(weights.size, bytes.size / 4)
             for (i in 0 until count) weights[i] = buffer.float
         } catch (_: Exception) {
-            // A corrupt or old model is ignored; a fresh small model is used.
+            initializeWeights()
         }
     }
 
