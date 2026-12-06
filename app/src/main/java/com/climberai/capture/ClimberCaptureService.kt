@@ -138,13 +138,19 @@ class ClimberCaptureService : Service() {
 
         activeProjection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
+                // A deliberate stop must keep its original status instead of being reported as
+                // an unexpected Android cancellation.
+                if (stopping) return
                 SessionState.prefs(this@ClimberCaptureService).edit()
+                    .putBoolean(SessionState.AWAITING_TARGET, false)
                     .putBoolean(SessionState.LEARNING, false)
                     .putBoolean(SessionState.START_PENDING, false)
                     .putBoolean(SessionState.COUNTDOWN_DONE, false)
                     .putInt(SessionState.COUNTDOWN_REMAINING, 0)
                     .putBoolean(SessionState.LOCKED, false)
                     .putBoolean(SessionState.CAPTURE_ACTIVE, false)
+                    .putString(SessionState.PENDING_PACKAGE, null)
+                    .putString(SessionState.TARGET_PACKAGE, null)
                     .putString(SessionState.STATUS, "Android detuvo la captura de pantalla. Pulsa «Activar visión» para autorizarla otra vez.")
                     .apply()
                 projection = null
