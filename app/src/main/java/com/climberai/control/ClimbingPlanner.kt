@@ -60,6 +60,10 @@ class ClimbingPlanner {
     private var heightAtAttempt = 0f
     private var playerYAtAttempt = 0f
     private var playerXAtAttempt = 0f
+    private var verificationAt = 0L
+    private var firstVerifyHeight = 0f
+    private var firstVerifyPlayerY = 0f
+    private var firstVerifyPlayerX = 0f
     private var torqueDirection = 1f
     private var lastCursorX = 0f
     private var lastCursorY = 0f
@@ -87,6 +91,10 @@ class ClimbingPlanner {
         heightAtAttempt = 0f
         playerYAtAttempt = 0f
         playerXAtAttempt = 0f
+        verificationAt = 0L
+        firstVerifyHeight = 0f
+        firstVerifyPlayerY = 0f
+        firstVerifyPlayerX = 0f
         torqueDirection = 1f
         lastCursorX = 0f
         lastCursorY = 0f
@@ -185,6 +193,7 @@ class ClimbingPlanner {
                 heightAtAttempt = observation.relativeHeight
                 playerYAtAttempt = observation.playerY
                 playerXAtAttempt = observation.playerX
+                verificationAt = 0L
                 attemptStartedAt = now
                 attempts++
                 phase = Phase.PRESS
@@ -276,16 +285,40 @@ class ClimbingPlanner {
                     return null
                 }
 
-                val heightGain = observation.relativeHeight - heightAtAttempt
-                val screenRise = playerYAtAttempt - observation.playerY
-                val horizontalShift = observation.playerX - playerXAtAttempt
+                if (verificationAt == 0L) {
+                    firstVerifyHeight = observation.relativeHeight
+                    firstVerifyPlayerY = observation.playerY
+                    firstVerifyPlayerX = observation.playerX
+                    verificationAt = now
+                    lastStatus = "Posible movimiento detectado · confirmando que se mantiene en otro fotograma."
+                    return null
+                }
+                if (now - verificationAt < 650L) {
+                    lastStatus = "Confirmando estabilidad del avance antes de puntuar."
+                    return null
+                }
+
+                // Require progress to persist across two separate frames. Use the smaller
+                // measured gain so a single noisy support detection cannot inflate the score.
+                val gainFirst = firstVerifyHeight - heightAtAttempt
+                val gainSecond = observation.relativeHeight - heightAtAttempt
+                val confirmedHeightGain = minOf(gainFirst, gainSecond)
+                val riseFirst = playerYAtAttempt - firstVerifyPlayerY
+                val riseSecond = playerYAtAttempt - observation.playerY
+                val confirmedScreenRise = minOf(riseFirst, riseSecond)
+                val shiftFirst = firstVerifyPlayerX - playerXAtAttempt
+                val shiftSecond = observation.playerX - playerXAtAttempt
+                val confirmedHorizontalShift = if (shiftFirst * shiftSecond > 0f) {
+                    kotlin.math.sign(shiftFirst) * minOf(kotlin.math.abs(shiftFirst), kotlin.math.abs(shiftSecond))
+                } else 0f
+
                 val outcome = ClimbRewardPolicy.evaluate(
                     fallDetected = false,
                     playerConfidence = observation.playerConfidence,
-                    relativeHeightGain = heightGain,
-                    screenRise = screenRise,
+                    relativeHeightGain = confirmedHeightGain,
+                    screenRise = confirmedScreenRise,
                     stagnationStreak = failedAttempts,
-                    horizontalShift = horizontalShift
+                    horizontalShift = confirmedHorizontalShift
                 )
                 applyOutcome(outcome)
                 val movedAnchor = anchor
@@ -304,24 +337,25 @@ class ClimbingPlanner {
                         successfulMoves++
                         failedAttempts = 0
                         preferredSide = if (movedAnchor != null && observation.playerX >= movedAnchor.x) -1f else 1f
-                        lastStatus = "Avance confirmado · altura +${"%.3f".format(outcome.measuredGain)} · ${outcome.label}."
+                        lastStatus = "Avance confirmado en dos fotogramas · altura +${"%.3f".format(outcome.measuredGain)} · ${outcome.label}."
                     }
                     outcome.reposition -> {
                         failedAttempts = (failedAttempts - 1).coerceAtLeast(0)
-                        preferredSide = if (horizontalShift >= 0f) -1f else 1f
-                        lastStatus = "Recolocación útil · buscaré un apoyo desde el otro lado · ${outcome.label}."
+                        preferredSide = if (confirmedHorizontalShift >= 0f) -1f else 1f
+                        lastStatus = "Recolocación táctica confirmada · buscaré un apoyo desde el otro lado · ${outcome.label}."
                     }
                     else -> {
                         failedAttempts++
                         preferredSide *= -1f
                         torqueDirection *= -1f
-                        lastStatus = "Sin progreso útil · cambiaré de apoyo y sentido de giro · ${outcome.label}."
+                        lastStatus = "Sin progreso estable · cambiaré de apoyo y sentido de giro · ${outcome.label}."
                     }
                 }
 
                 if (observation.relativeHeight > bestRelativeHeight) {
                     bestRelativeHeight = observation.relativeHeight
                 }
+                verificationAt = 0L
                 anchor = null
                 phase = Phase.SEEK_SUPPORT
                 return null
