@@ -52,7 +52,6 @@ class MainActivity : Activity() {
         window.statusBarColor = bg
         window.navigationBarColor = bg
         window.decorView.systemUiVisibility = 0
-        TinyAgent.initialize(this)
         buildScreen()
         requestNotificationPermissionIfNeeded()
         refreshStatus()
@@ -165,7 +164,7 @@ class MainActivity : Activity() {
         }
         page.addView(visionView, matchWrap())
 
-        addSectionHeader(page, "CEREBRO Y MEMORIA", "Solo aprende de gestos completados y señales reales de progreso")
+        addSectionHeader(page, "PLAN DE ESCALADA", "Busca apoyos físicos, prueba una maniobra y mide el movimiento del caldero")
         statsView = label("Cargando estadísticas…", 13f, muted, false).apply {
             setPadding(dp(16), dp(15), dp(16), dp(15))
             background = rounded(panel, 0xFF263747.toInt(), 18)
@@ -270,7 +269,6 @@ class MainActivity : Activity() {
         val prefs = SessionState.prefs(this)
         val pending = prefs.getString(SessionState.PENDING_PACKAGE, null)
         val target = SessionState.target(this)
-        val stats = TinyAgent.stats(this)
         val gestures = prefs.getInt(SessionState.GESTURE_COUNT, 0)
         val completedGestures = prefs.getInt(SessionState.COMPLETED_GESTURES, 0)
         val cancelledGestures = prefs.getInt(SessionState.CANCELLED_GESTURES, 0)
@@ -308,17 +306,19 @@ class MainActivity : Activity() {
         }
         visionView.text = buildString {
             append(prefs.getString(SessionState.SCENE_STATUS, "Aún no hay análisis de escena.")).append("\n\n")
-            append("Personaje  ·  ").append(prefs.getString(SessionState.SCENE_PLAYER, "sin datos")).append("\n")
-            append("Martillo  ·  ").append(prefs.getString(SessionState.SCENE_HAMMER, "sin datos")).append("\n")
-            append("Plataformas / bordes  ·  ").append(prefs.getString(SessionState.SCENE_SUPPORT, "sin datos")).append("\n")
-            append("Orientación  ·  ").append(prefs.getString(SessionState.SCENE_ORIENTATION, "sin datos")).append("\n")
-            append("Recompensa por movimiento medido  ·  ").append(prefs.getFloat(SessionState.SCENE_REWARD, 0f))
-            append("\nPunto táctil inicial de seguridad  ·  50%, 68%")
+            append("Caldero / personaje  ·  ").append(prefs.getString(SessionState.SCENE_PLAYER, "sin datos")).append("\n")
+            append("Cabeza del martillo  ·  ").append(prefs.getString(SessionState.SCENE_HAMMER, "sin datos")).append("\n")
+            append("Terreno alcanzable  ·  ").append(prefs.getString(SessionState.SCENE_SUPPORT, "sin datos")).append("\n")
+            append("Ángulo estimado  ·  ").append(prefs.getString(SessionState.SCENE_ORIENTATION, "sin datos")).append("\n")
+            append("Separación del suelo  ·  ").append("%.3f".format(prefs.getFloat(SessionState.SCENE_HEIGHT, 0f))).append("\n")
+            append("Fase del controlador  ·  ").append(prefs.getString(SessionState.CLIMB_PHASE, "BUSCAR APOYO")).append("\n")
+            append("Estado del plan  ·  ").append(prefs.getString(SessionState.CLIMB_STATUS, "Esperando análisis de escena"))
         }
         statsView.text = buildString {
-            append("Experiencias de gestos completados con feedback  ·  ").append(stats.experiences).append("\n")
-            append("Decisiones entrenadas con feedback  ·  ").append(stats.updates).append("\n")
-            append("Recompensa acumulada en esta memoria  ·  ").append("%.2f".format(stats.totalReward)).append("\n")
+            append("Maniobras intentadas  ·  ").append(prefs.getInt(SessionState.CLIMB_ATTEMPTS, 0)).append("\n")
+            append("Avances medidos  ·  ").append(prefs.getInt(SessionState.CLIMB_SUCCESSES, 0)).append("\n")
+            append("Intentos sin avance / fallidos  ·  ").append(prefs.getInt(SessionState.CLIMB_FAILURES, 0)).append("\n")
+            append("Gestos completados por Android  ·  ").append(completedGestures).append("\n")
             append("Fotogramas analizados  ·  ").append(prefs.getInt(SessionState.FRAME_COUNT, 0))
         }
     }
