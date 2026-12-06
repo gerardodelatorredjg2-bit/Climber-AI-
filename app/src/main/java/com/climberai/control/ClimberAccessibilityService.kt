@@ -59,23 +59,26 @@ class ClimberAccessibilityService : AccessibilityService() {
                 prefs.getInt(SessionState.ACCESSIBILITY_EVENT_COUNT, 0) + 1
             )
             .apply()
+
+        val isWindowState = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        val isWindowsChanged = event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         val awaiting = prefs.getBoolean(SessionState.AWAITING_TARGET, false)
         val locked = prefs.getBoolean(SessionState.LOCKED, false)
+        val target = prefs.getString(SessionState.TARGET_PACKAGE, null)
 
-        // Keep the foreground package current, including the first event that detects the game.
-        if (packageName == EXPECTED_GAME_PACKAGE) {
+        // SystemUI owns the notification shade. It is an overlay, not a replacement for
+        // the underlying game activity. Preserve the last real app window across it.
+        if (isWindowState && packageName != "com.android.systemui") {
             lastObservedPackage = packageName
-        } else if (packageName == "com.android.systemui" &&
-            (locked || prefs.getBoolean(SessionState.START_PENDING, false))
-        ) {
-            lastObservedPackage = packageName
+            prefs.edit()
+                .putString(SessionState.ACTIVE_WINDOW_PACKAGE, packageName)
+                .putString(SessionState.LAST_FOREGROUND_APP, packageName)
+                .apply()
         }
 
         if (awaiting) {
-            if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-            if (packageName != EXPECTED_GAME_PACKAGE) return
+            if (!isWindowState || packageName != EXPECTED_GAME_PACKAGE) return
 
-            // Critical: record the game as foreground before returning to the notification flow.
             lastObservedPackage = packageName
             prefs.edit()
                 .putBoolean(SessionState.AWAITING_TARGET, false)
@@ -86,29 +89,45 @@ class ClimberAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (!locked ||
-            (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-                event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED)
-        ) return
+        if (!locked) return
 
-        val target = prefs.getString(SessionState.TARGET_PACKAGE, null)
-        if (packageName == target && target == EXPECTED_GAME_PACKAGE) {
+        if (isWindowState && packageName == "com.android.systemui") {
+            prefs.edit()
+                .putString(SessionState.ACTIVE_WINDOW_PACKAGE, packageName)
+                .putString(SessionState.STATUS, "Panel de Android abierto; esperando a que vuelva el juego.")
+                .apply()
+            return
+        }
+
+        if (isWindowState && packageName == target && target == EXPECTED_GAME_PACKAGE) {
             lastObservedPackage = packageName
             prefs.edit()
                 .putString(SessionState.ACTIVE_WINDOW_PACKAGE, packageName)
-                .putString(SessionState.STATUS, "Getting Over It en primer plano.")
+                .putString(SessionState.STATUS, "Getting Over It está activo.")
                 .apply()
             ClimberCaptureService.checkPendingStart(this)
             return
         }
 
-        // Do not kill MediaProjection when a Samsung game overlay, notification shade,
-        // launcher, or Climber AI itself becomes visible. Simply pause touch dispatch.
-        lastObservedPackage = packageName
-        prefs.edit()
-            .putString(SessionState.ACTIVE_WINDOW_PACKAGE, packageName)
-            .putString(SessionState.STATUS, "Control en pausa: esperando que vuelvas a Getting Over It.")
-            .apply()
+        // TYPE_WINDOWS_CHANGED can describe an overlay appearing/disappearing. Inspect
+        // the active root but do not replace the underlying app identity with SystemUI.
+        if (isWindowsChanged) {
+            val rootPackage = try { rootInActiveWindow?.packageName?.toString() } catch (_: Exception) { null }
+            if (rootPackage != null) {
+                prefs.edit().putString(SessionState.ACTIVE_WINDOW_PACKAGE, rootPackage).apply()
+                if (rootPackage != "com.android.systemui") {
+                    lastObservedPackage = rootPackage
+                }
+                if (rootPackage == target && target == EXPECTED_GAME_PACKAGE) {
+                    ClimberCaptureService.checkPendingStart(this)
+                }
+            }
+        } else if (isWindowState && packageName != "com.android.systemui") {
+            prefs.edit()
+                .putString(SessionState.ACTIVE_WINDOW_PACKAGE, packageName)
+                .putString(SessionState.STATUS, "Control pausado: $packageName está delante. Vuelve a Getting Over It.")
+                .apply()
+        }
     }
 
     private fun isTargetForeground(): Boolean {
@@ -118,19 +137,36 @@ class ClimberAccessibilityService : AccessibilityService() {
             return false
         }
 
-        // Accessibility window state is more reliable than the last package event when
-        // the notification shade has been opened and then dismissed.
         val activePackage = try {
             rootInActiveWindow?.packageName?.toString()
         } catch (_: Exception) {
             null
         }
-        if (activePackage != null) {
-            lastObservedPackage = activePackage
+
+        if (activePackage == "com.android.systemui") {
             prefs.edit().putString(SessionState.ACTIVE_WINDOW_PACKAGE, activePackage).apply()
-            return activePackage == target
+            return false
         }
-        prefs.edit().putString(SessionState.ACTIVE_WINDOW_PACKAGE, "no disponible").apply()
+
+        if (activePackage != null) {
+            prefs.edit().putString(SessionState.ACTIVE_WINDOW_PACKAGE, activePackage).apply()
+            if (activePackage == target) {
+                lastObservedPackage = target
+                return true
+            }
+            // A different app is definitely in front; do not send gestures there.
+            lastObservedPackage = activePackage
+            return false
+        }
+
+        // Some Android/Samsung builds return no active root after dismissing the
+        // notification shade. In that case, use the last non-SystemUI window event.
+        prefs.edit()
+            .putString(
+                SessionState.ACTIVE_WINDOW_PACKAGE,
+                "sin raíz activa; última app: ${lastObservedPackage ?: "desconocida"}"
+            )
+            .apply()
         return lastObservedPackage == target
     }
 
