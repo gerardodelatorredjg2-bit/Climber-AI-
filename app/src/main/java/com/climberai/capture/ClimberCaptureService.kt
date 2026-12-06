@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.graphics.drawable.Icon
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -20,7 +21,6 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.app.ServiceInfo
 import com.climberai.MainActivity
-import com.climberai.R
 import com.climberai.SessionState
 import com.climberai.control.AgentActionReceiver
 import com.climberai.control.ClimberAccessibilityService
@@ -51,8 +51,7 @@ class ClimberCaptureService : Service() {
         }
 
         fun requestStop(context: Context, reason: String) {
-            val prefs = SessionState.prefs(context)
-            prefs.edit()
+            SessionState.prefs(context).edit()
                 .putBoolean(SessionState.LEARNING, false)
                 .putBoolean(SessionState.LOCKED, false)
                 .putString(SessionState.STATUS, reason)
@@ -90,7 +89,6 @@ class ClimberCaptureService : Service() {
             stopSelf()
             return
         }
-
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         projection = manager.getMediaProjection(resultCode, resultData)
         val activeProjection = projection ?: run {
@@ -103,7 +101,7 @@ class ClimberCaptureService : Service() {
                 SessionState.prefs(this@ClimberCaptureService).edit()
                     .putBoolean(SessionState.LEARNING, false)
                     .putBoolean(SessionState.LOCKED, false)
-                    .putString(SessionState.STATUS, "La captura de pantalla fue detenida por Android.")
+                    .putString(SessionState.STATUS, "Android detuvo la captura de pantalla.")
                     .apply()
                 stopCapture()
             }
@@ -120,11 +118,7 @@ class ClimberCaptureService : Service() {
         imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2).also { reader ->
             reader.setOnImageAvailableListener({ source ->
                 val image = try { source.acquireLatestImage() } catch (_: Exception) { null }
-                if (image != null) {
-                    image.use { frame ->
-                        processFrame(frame)
-                    }
-                }
+                if (image != null) image.use { frame -> processFrame(frame) }
             }, workerHandler)
         }
 
@@ -143,15 +137,18 @@ class ClimberCaptureService : Service() {
     }
 
     private fun processFrame(image: android.media.Image) {
-        if (!SessionState.isLocked(this) || !SessionState.isLearning(this)) return
+        if (!SessionState.isLocked(this) ||
+            !SessionState.isLearning(this) ||
+            !ClimberAccessibilityService.isGameForeground()
+        ) return
+
         val now = SystemClock.elapsedRealtime()
         if (now - lastDecisionAt < 1500L) return
         lastDecisionAt = now
 
         val features = try { FrameEncoder.encode(image) } catch (_: Exception) { return }
         val action = TinyAgent.initialize(this).chooseAction(features)
-        // The accessibility service independently checks the exact foreground package
-        // again immediately before dispatching every gesture.
+        // The accessibility service rechecks the foreground package immediately before dispatch.
         ClimberAccessibilityService.performLearnedAction(action)
     }
 
@@ -193,7 +190,12 @@ class ClimberCaptureService : Service() {
             this, 1, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val builder = Notification.Builder(this, CHANNEL_ID)
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            Notification.Builder(this)
+        }
+        builder
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle("Climber AI")
             .setContentText(
@@ -227,18 +229,21 @@ class ClimberCaptureService : Service() {
 
     private fun action(label: String, action: String, requestCode: Int): Notification.Action {
         val pendingIntent = PendingIntent.getBroadcast(
-            this,
-            requestCode,
+            this, requestCode,
             Intent(this, AgentActionReceiver::class.java).setAction(action),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return Notification.Action.Builder(null, label, pendingIntent).build()
+        return Notification.Action.Builder(
+            Icon.createWithResource(this, android.R.drawable.ic_media_play),
+            label,
+            pendingIntent
+        ).build()
     }
 
     private fun updateNotification() {
         if (projection == null) return
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, buildNotification())
+        getSystemService(NotificationManager::class.java)
+            .notify(NOTIFICATION_ID, buildNotification())
     }
 
     private fun stopProjection() {
