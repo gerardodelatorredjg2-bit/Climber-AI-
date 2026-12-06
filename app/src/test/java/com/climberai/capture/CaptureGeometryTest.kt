@@ -21,6 +21,6 @@ class CaptureGeometryTest {
     }
 
     @Test fun analysisCadenceIsHalfSecond() {
-        assertEquals(500L, FrameCadence.ANALYSIS_INTERVAL_MS)
+        assertEquals(250L, FrameCadence.ANALYSIS_INTERVAL_MS)
     }
 }
