@@ -278,7 +278,19 @@ class ClimberCaptureService : Service() {
                 .putString(SessionState.STATUS, "Cuenta atrás completada. Esperando a que el juego esté en primer plano.")
                 .apply()
             updateNotification()
-            maybeActivatePendingLearning()
+            pollPendingStart()
+        }
+    }
+
+    private fun pollPendingStart() {
+        maybeActivatePendingLearning()
+        val prefs = SessionState.prefs(this)
+        if (prefs.getBoolean(SessionState.LOCKED, false) &&
+            prefs.getBoolean(SessionState.START_PENDING, false) &&
+            prefs.getBoolean(SessionState.COUNTDOWN_DONE, false)
+        ) {
+            countdownRunnable = Runnable { pollPendingStart() }
+            mainHandler.postDelayed(countdownRunnable!!, 500L)
         }
     }
 
