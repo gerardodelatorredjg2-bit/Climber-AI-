@@ -64,6 +64,21 @@ class ClimbingPlannerTest {
         assertEquals(1, planner.stats().first)
     }
 
+    @Test fun pullUsesShortArcAroundTheSupportRatherThanOnlyMovingDown() {
+        val planner = ClimbingPlanner()
+        val support = TerrainSupport(0.62f, 0.70f, "tree", 0.9f)
+        val scene = observation(listOf(support))
+
+        planner.next(scene, 0L)
+        planner.next(scene, 800L)
+        val pull = planner.next(scene, 1600L)!!
+
+        assertEquals("EMPUJAR / TIRAR", pull.phase)
+        assertTrue(kotlin.math.abs(pull.toX - support.x) > 0.005f)
+        assertTrue(kotlin.math.abs(pull.toY - support.y) > 0.005f)
+        assertTrue(pull.keepTouch)
+    }
+
     @Test fun failedAttemptChangesSidePreference() {
         val planner = ClimbingPlanner()
         val right = TerrainSupport(0.62f, 0.70f, "rock", 0.8f)
