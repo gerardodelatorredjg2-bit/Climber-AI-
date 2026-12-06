@@ -5,8 +5,11 @@ import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
+import android.util.DisplayMetrics
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import com.climberai.SessionState
+import com.climberai.learning.TinyAgent
 import com.climberai.capture.ClimberCaptureService
 
 class ClimberAccessibilityService : AccessibilityService() {
@@ -23,6 +26,8 @@ class ClimberAccessibilityService : AccessibilityService() {
 
         fun isGameForeground(): Boolean = activeService?.isTargetForeground() == true
 
+        fun isGestureInFlight(): Boolean = activeService?.gestureInFlight == true
+
         fun resetForegroundTracking() {
             activeService?.lastObservedPackage = null
         }
@@ -33,6 +38,7 @@ class ClimberAccessibilityService : AccessibilityService() {
     }
 
     @Volatile private var lastObservedPackage: String? = null
+    @Volatile private var gestureInFlight = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onServiceConnected() {
@@ -46,6 +52,13 @@ class ClimberAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val packageName = event?.packageName?.toString() ?: return
         val prefs = SessionState.prefs(this)
+        prefs.edit()
+            .putString(SessionState.LAST_ACCESSIBILITY_PACKAGE, packageName)
+            .putInt(
+                SessionState.ACCESSIBILITY_EVENT_COUNT,
+                prefs.getInt(SessionState.ACCESSIBILITY_EVENT_COUNT, 0) + 1
+            )
+            .apply()
         val awaiting = prefs.getBoolean(SessionState.AWAITING_TARGET, false)
         val locked = prefs.getBoolean(SessionState.LOCKED, false)
 
@@ -108,9 +121,24 @@ class ClimberAccessibilityService : AccessibilityService() {
     private fun isTargetForeground(): Boolean {
         val prefs = SessionState.prefs(this)
         val target = prefs.getString(SessionState.TARGET_PACKAGE, null)
-        return prefs.getBoolean(SessionState.LOCKED, false) &&
-            target == EXPECTED_GAME_PACKAGE &&
-            lastObservedPackage == target
+        if (!prefs.getBoolean(SessionState.LOCKED, false) || target != EXPECTED_GAME_PACKAGE) {
+            return false
+        }
+
+        // Accessibility window state is more reliable than the last package event when
+        // the notification shade has been opened and then dismissed.
+        val activePackage = try {
+            rootInActiveWindow?.packageName?.toString()
+        } catch (_: Exception) {
+            null
+        }
+        if (activePackage != null) {
+            lastObservedPackage = activePackage
+            prefs.edit().putString(SessionState.ACTIVE_WINDOW_PACKAGE, activePackage).apply()
+            return activePackage == target
+        }
+        prefs.edit().putString(SessionState.ACTIVE_WINDOW_PACKAGE, "no disponible").apply()
+        return lastObservedPackage == target
     }
 
     private fun performActionInternal(action: Int, anchorX: Float?, anchorY: Float?): Boolean {
@@ -120,14 +148,20 @@ class ClimberAccessibilityService : AccessibilityService() {
         if (!prefs.getBoolean(SessionState.LOCKED, false) ||
             !prefs.getBoolean(SessionState.LEARNING, false) ||
             target != EXPECTED_GAME_PACKAGE ||
-            lastObservedPackage != target
+            !isTargetForeground()
         ) {
             prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "bloqueado: el juego no está en primer plano").apply()
             return false
         }
+        if (gestureInFlight) {
+            prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "esperando a que termine el gesto anterior").apply()
+            return false
+        }
 
         val direction = ACTION_DIRECTIONS[action]
-        val metrics = resources.displayMetrics
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
         val startX = anchorX?.takeIf { it.isFinite() }?.coerceIn(0.08f, 0.92f)
             ?.times(metrics.widthPixels) ?: metrics.widthPixels * 0.50f
         // Keep all touch paths inside the playable area, never on the system bars.
@@ -156,6 +190,8 @@ class ClimberAccessibilityService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(path, 0, 520))
             .build()
 
+        // Prevent overlapping gestures while a previous accessibility callback is pending.
+        gestureInFlight = true
         // Accessibility gestures are dispatched on the main thread even though vision runs on a worker.
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post { dispatchOnMain(gesture, action) }
@@ -167,6 +203,8 @@ class ClimberAccessibilityService : AccessibilityService() {
     private fun dispatchOnMain(gesture: GestureDescription, action: Int): Boolean {
         val prefs = SessionState.prefs(this)
         if (!isTargetForeground() || !SessionState.isLearning(this)) {
+            gestureInFlight = false
+            TinyAgent.discardPendingDecision(this)
             prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "cancelado: el juego dejó de estar activo").apply()
             return false
         }
@@ -175,15 +213,19 @@ class ClimberAccessibilityService : AccessibilityService() {
             gesture,
             object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
+                    gestureInFlight = false
+                    TinyAgent.commitPendingDecision(this@ClimberAccessibilityService)
                     val completed = prefs.getInt(SessionState.COMPLETED_GESTURES, 0) + 1
                     prefs.edit()
                         .putInt(SessionState.COMPLETED_GESTURES, completed)
-                        .putString(SessionState.LAST_GESTURE_RESULT, "gesto completado por Android · acción $action")
+                        .putString(SessionState.LAST_GESTURE_RESULT, "Android terminó el gesto · falta comprobar movimiento")
                         .putLong(SessionState.LAST_GESTURE_AT, System.currentTimeMillis())
                         .apply()
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
+                    gestureInFlight = false
+                    TinyAgent.discardPendingDecision(this@ClimberAccessibilityService)
                     val cancelled = prefs.getInt(SessionState.CANCELLED_GESTURES, 0) + 1
                     prefs.edit()
                         .putInt(SessionState.CANCELLED_GESTURES, cancelled)
@@ -202,6 +244,8 @@ class ClimberAccessibilityService : AccessibilityService() {
                 .putLong(SessionState.LAST_GESTURE_AT, System.currentTimeMillis())
                 .apply()
         } else {
+            gestureInFlight = false
+            TinyAgent.discardPendingDecision(this)
             prefs.edit().putString(SessionState.LAST_GESTURE_RESULT, "Android rechazó el gesto").apply()
         }
         return accepted
@@ -214,6 +258,8 @@ class ClimberAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        gestureInFlight = false
+        TinyAgent.discardPendingDecision(this)
         if (activeService === this) activeService = null
         super.onDestroy()
     }
