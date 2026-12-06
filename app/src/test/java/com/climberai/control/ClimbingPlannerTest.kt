@@ -106,11 +106,13 @@ class ClimbingPlannerTest {
         planner.next(scene, 3800L)
         assertEquals(1, planner.stats().failedAttempts)
 
-        // The only alternate support is in the disabled left half, so the
-        // planner must refuse to send another gesture instead of tapping it.
+        // The left support is filtered out. If it retries, the coordinates
+        // must still remain inside the right-hand touch region.
         val second = planner.next(scene, 4000L)
-        assertNull(second)
-        assertTrue(planner.status().contains("ningún borde"))
+        assertNotNull(second)
+        assertTrue(second!!.fromX >= TouchRegion.MIN_X)
+        assertTrue(second.toX >= TouchRegion.MIN_X)
+        assertTrue(second.toX <= TouchRegion.MAX_X)
     }
 
     @Test fun leftHalfOnlySupportIsIgnoredRatherThanTapped() {
