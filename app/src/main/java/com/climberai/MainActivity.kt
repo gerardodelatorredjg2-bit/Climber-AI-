@@ -115,7 +115,7 @@ class MainActivity : Activity() {
         addAction(page, "01", "Habilitar control táctil", "Activa el servicio de accesibilidad de Climber AI.", blue) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        addAction(page, "02", "Activar visión en directo", "Acepta la ventana de Android para compartir la pantalla.", accent) {
+        addAction(page, "02", "Activar visión en directo", "Acepta la ventana de Android para compartir la pantalla. La captura seguirá en una notificación aunque cambies al juego.", accent) {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             startActivityForResult(manager.createScreenCaptureIntent(), captureRequestCode)
         }
@@ -149,7 +149,7 @@ class MainActivity : Activity() {
         }
         notice.addView(label("IMPORTANTE · INICIAR EL MOVIMIENTO", 12f, 0xFFB7F3A7.toInt(), true), matchWrap())
         notice.addView(label(
-            "Al confirmar el juego, Climber AI hará una cuenta atrás 3, 2, 1. No enviará gestos hasta comprobar que Getting Over It está de nuevo en primer plano. New Game inicia la partida; la confirmación autoriza el control.",
+            "Al confirmar el juego, Climber AI hará una cuenta atrás 3, 2, 1. La captura se ajusta automáticamente al giro horizontal del juego y no toca hasta comprobar la ventana activa. No pulses «Detener» en la notificación de captura.",
             13f, text, false
         ).apply { setPadding(0, dp(7), 0, 0); setLineSpacing(dp(3).toFloat(), 1.0f) }, matchWrap())
         page.addView(notice, matchWrap().apply { topMargin = dp(10) })
@@ -162,7 +162,7 @@ class MainActivity : Activity() {
         }
         page.addView(visionView, matchWrap())
 
-        addSectionHeader(page, "CEREBRO Y MEMORIA", "Aprendizaje local guardado en este teléfono")
+        addSectionHeader(page, "CEREBRO Y MEMORIA", "Solo aprende de gestos completados y señales reales de progreso")
         statsView = label("Cargando estadísticas…", 13f, muted, false).apply {
             setPadding(dp(16), dp(15), dp(16), dp(15))
             background = rounded(panel, 0xFF263747.toInt(), 18)
@@ -208,7 +208,7 @@ class MainActivity : Activity() {
         }
 
         page.addView(label(
-            "Climber AI procesa características visuales dentro del teléfono. El detector actual usa heurísticas de color, bordes y movimiento; las etiquetas de personaje, martillo, apoyo, orientación y caída son estimaciones, no un modelo de visión entrenado con miles de capturas. Mantén el teléfono vigilado mientras prueba movimientos.",
+            "La versión 0.3.3 inicia una memoria limpia porque las versiones anteriores podían entrenar con decisiones cuyos gestos no se habían enviado. La memoria antigua no se borra, pero no se reutiliza. El detector sigue usando heurísticas visuales, no un modelo de visión entrenado; mantén el teléfono vigilado mientras prueba movimientos.",
             11f, muted, false
         ).apply { setPadding(dp(3), dp(20), dp(3), 0); setLineSpacing(dp(3).toFloat(), 1.0f) }, matchWrap())
 
@@ -270,14 +270,22 @@ class MainActivity : Activity() {
         val cancelledGestures = prefs.getInt(SessionState.CANCELLED_GESTURES, 0)
         val lastGesture = prefs.getString(SessionState.LAST_GESTURE_RESULT, "todavía ninguno")
         val lastGestureCoords = prefs.getString(SessionState.LAST_GESTURE_COORDS, "todavía ninguno")
+        val captureSize = prefs.getString(SessionState.CAPTURE_SIZE, "sin datos")
+        val activeWindow = prefs.getString(SessionState.ACTIVE_WINDOW_PACKAGE, "sin comprobar")
+        val lastAccessibilityPackage = prefs.getString(SessionState.LAST_ACCESSIBILITY_PACKAGE, "sin eventos")
+        val accessibilityEvents = prefs.getInt(SessionState.ACCESSIBILITY_EVENT_COUNT, 0)
         statusView.text = buildString {
             append("SESIÓN  ·  ").append(prefs.getString(SessionState.STATUS, "Lista")).append("\n")
             append("Accesibilidad  ·  ").append(if (isAccessibilityEnabled()) "ACTIVA" else "FALTA ACTIVAR").append("\n")
             append("Captura de pantalla  ·  ").append(if (SessionState.isCaptureActive(this@MainActivity)) "ACTIVA" else "INACTIVA").append("\n")
+            append("Tamaño de captura  ·  ").append(captureSize).append("\n")
+            append("Ventana realmente activa  ·  ").append(activeWindow).append("\n")
+            append("Último evento de accesibilidad  ·  ").append(lastAccessibilityPackage).append("\n")
+            append("Eventos de accesibilidad  ·  ").append(accessibilityEvents).append("\n")
             append("Juego detectado  ·  ").append(pending ?: target ?: "todavía no").append("\n")
             append("Aprendizaje  ·  ").append(if (SessionState.isLearning(this@MainActivity)) "EN MARCHA" else "PAUSADO").append("\n")
             append("Gestos aceptados por Android  ·  ").append(gestures).append("\n")
-            append("Gestos completados por Android  ·  ").append(completedGestures).append("\n")
+            append("Gestos completados por Android (no prueba movimiento)  ·  ").append(completedGestures).append("\n")
             append("Gestos cancelados  ·  ").append(cancelledGestures).append("\n")
             append("Último recorrido táctil  ·  ").append(lastGestureCoords).append("\n")
             append("Último resultado  ·  ").append(lastGesture)
@@ -288,12 +296,13 @@ class MainActivity : Activity() {
             append("Martillo  ·  ").append(prefs.getString(SessionState.SCENE_HAMMER, "sin datos")).append("\n")
             append("Plataformas / bordes  ·  ").append(prefs.getString(SessionState.SCENE_SUPPORT, "sin datos")).append("\n")
             append("Orientación  ·  ").append(prefs.getString(SessionState.SCENE_ORIENTATION, "sin datos")).append("\n")
-            append("Última recompensa automática  ·  ").append(prefs.getFloat(SessionState.SCENE_REWARD, 0f))
+            append("Recompensa por movimiento medido  ·  ").append(prefs.getFloat(SessionState.SCENE_REWARD, 0f))
+            append("\nPunto táctil inicial de seguridad  ·  50%, 68%")
         }
         statsView.text = buildString {
-            append("Experiencias guardadas  ·  ").append(stats.experiences).append("\n")
-            append("Actualizaciones del modelo  ·  ").append(stats.updates).append("\n")
-            append("Recompensa acumulada  ·  ").append("%.2f".format(stats.totalReward)).append("\n")
+            append("Experiencias de gestos Android completados  ·  ").append(stats.experiences).append("\n")
+            append("Decisiones entrenadas con feedback  ·  ").append(stats.updates).append("\n")
+            append("Recompensa acumulada en esta memoria  ·  ").append("%.2f".format(stats.totalReward)).append("\n")
             append("Fotogramas analizados  ·  ").append(prefs.getInt(SessionState.FRAME_COUNT, 0))
         }
     }
