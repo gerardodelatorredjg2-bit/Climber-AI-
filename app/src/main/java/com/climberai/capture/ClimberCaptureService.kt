@@ -413,6 +413,7 @@ class ClimberCaptureService : Service() {
             .putString(SessionState.CLIMB_SUPPORT_BIAS, climbingPlanner.exportSupportBias())
             .putFloat(SessionState.CLIMB_LAST_SCORE, updated.lastScoreChange)
             .putString(SessionState.CLIMB_LAST_SCORE_LABEL, updated.lastScoreLabel)
+            .putFloat(SessionState.CLIMB_BEST_HEIGHT, updated.bestRelativeHeight)
             .putInt(SessionState.CLIMB_LEVEL, updated.level)
             .apply()
     }
