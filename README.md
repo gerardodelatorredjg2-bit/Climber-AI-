@@ -2,7 +2,7 @@
 
 Climber AI is an Android prototype exploring on-device visual learning for **Getting Over It**.
 
-## Current milestone: 0.4.0
+## Current milestone: 0.4.1
 
 - User-consented live screen capture with Android MediaProjection.
 - AccessibilityService gesture control, gated by the exact target-game package.
