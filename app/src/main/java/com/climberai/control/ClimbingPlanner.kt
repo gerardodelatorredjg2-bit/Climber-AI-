@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -550,6 +551,7 @@ class ClimbingPlanner {
                 }
                 return null
             }
+            Phase.RANDOM_EXPLORATION -> return nextRandomExploration(observation, now)
         }
     }
 
