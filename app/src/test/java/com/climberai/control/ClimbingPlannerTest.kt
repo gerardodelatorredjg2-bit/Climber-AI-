@@ -269,7 +269,7 @@ class ClimbingPlannerTest {
         planner.next(scene, 20_000L)
 
         assertEquals(0f, planner.stats().totalScore, 0f)
-        assertTrue(planner.stats().lastScoreLabel.contains("no se confirmó subida"))
+        assertTrue(planner.stats().lastScoreLabel.contains("Sin subida confirmada"))
     }
 
     @Test fun randomExplorationRequiresReliablePlayerAndHammer() {
