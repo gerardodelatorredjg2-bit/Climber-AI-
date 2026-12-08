@@ -151,7 +151,14 @@ class ClimbingPlanner {
 
     @Synchronized
     fun restoreTotalScore(score: Float) {
-        if (score.isFinite()) totalScore = score.coerceIn(-10_000f, 100_000f)
+        if (!score.isFinite()) return
+        // Scores below -15 came from the old "penalize every missed probe" bug, not
+        // meaningful gameplay feedback. Keep normal/positive progress, discard that debt.
+        totalScore = if (score < -15f) 0f else score.coerceIn(0f, 100_000f)
+        if (score < -15f) {
+            lastScoreChange = 0f
+            lastScoreLabel = "Puntuación antigua reiniciada: los intentos sin subida ya no restan puntos."
+        }
     }
 
     @Synchronized
@@ -561,9 +568,8 @@ class ClimbingPlanner {
         anchor = null
         phase = Phase.SEEK_SUPPORT
         lastStatus = "Gesto no enviado: $reason. No se puntúa como fallo del juego; buscaré otro apoyo."
-        failedAttempts++
-        preferredSide *= -1f
-        torqueDirection *= -1f
+        // Android rejecting/cancelling an injected gesture is an input-system failure,
+        // not evidence that the chosen game strategy failed. Do not punish or flip policy.
     }
 
     @Synchronized
@@ -609,28 +615,38 @@ class ClimbingPlanner {
         val maxReach = (0.34f + levelReach).coerceAtMost(0.38f)
         val candidates = observation.supports
             .asSequence()
-            .filter { it.confidence >= 0.34f }
+            .filter { it.confidence >= 0.38f }
             .filter { it.x in 0.05f..0.95f && it.y in 0.18f..0.92f }
             .mapNotNull { point ->
                 val dx = (point.x - px) * 1.45f
                 val dy = point.y - py
-                val distance = hypot(dx, dy)
-                if (distance < 0.055f || distance > maxReach) return@mapNotNull null
+                val playerDistance = hypot(dx, dy)
+                // Edges immediately adjacent to the cauldron are usually its own outline
+                // or foliage noise, not a useful hook for the hammer.
+                if (playerDistance < 0.085f || playerDistance > maxReach) return@mapNotNull null
+
+                val hammerDistance = hypot(
+                    (point.x - observation.hammerX) * 1.45f,
+                    point.y - observation.hammerY
+                )
+                if (hammerDistance > 0.34f) return@mapNotNull null
 
                 val side = if (point.x >= px) 1f else -1f
                 val attemptedAt = attemptedAnchors[anchorKey(point)] ?: 0L
                 val recentlyTried = attemptedAt > 0L && now - attemptedAt < 12_000L
 
-                var score = distance
+                // Rank by a combination of how far the ledge is from the player and,
+                // crucially, how close it is to the currently detected hammer tip.
+                var score = playerDistance * 0.30f + hammerDistance * 0.70f
                 score -= point.confidence * 0.045f
                 score -= (supportKindBias[point.kind] ?: 0f) * 0.07f
-                if (dy < -0.025f) score -= 0.035f
-                if (dy > 0.015f && dy < 0.14f) score -= 0.045f
-                if (side == preferredSide) score -= 0.025f else score += 0.012f
+                if (dy < -0.025f) score -= 0.045f
+                if (dy > 0.015f && dy < 0.14f) score -= 0.025f
+                if (side == preferredSide) score -= 0.015f
                 when (point.kind) {
-                    "tree" -> score -= 0.035f
-                    "branch" -> score -= 0.045f
-                    "wood" -> score -= 0.020f
+                    "tree" -> score -= 0.012f
+                    "branch" -> score -= 0.020f
+                    "wood" -> score -= 0.010f
                 }
                 if (recentlyTried) score += 0.30f
                 if (now - lastAnchorAt < 3_500L &&

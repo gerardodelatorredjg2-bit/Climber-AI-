@@ -154,7 +154,8 @@ object VideoTrainingEngine {
                 append("Cambios de escena compatibles con subida: ").append(upward).append("\n")
                 append("Cambios compatibles con bajada/caída: ").append(downward).append("\n")
                 append("Desplazamientos laterales: ").append(lateral).append("\n")
-                append("Memoria visual guardada: ").append(merged.length()).append(" patrones en gris y contornos.")
+                append("Memoria visual guardada: ").append(merged.length()).append(" patrones en gris y contornos.").append("\n")
+                append("Límite: el vídeo no registra los toques de pantalla; estos datos describen movimiento de escena, no órdenes táctiles aprendidas.")
             }
             val memory = JSONObject()
                 .put("format", "climber-video-memory-v1")

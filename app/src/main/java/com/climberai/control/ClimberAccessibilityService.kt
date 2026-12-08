@@ -258,7 +258,13 @@ class ClimberAccessibilityService : AccessibilityService() {
                     aiLastY = endY
                     aiStroke = if (willContinue) stroke else null
                     val shouldRelease = releasePointerAfterGesture && willContinue
-                    if (!willContinue) releasePointerAfterGesture = false
+                    if (!willContinue) {
+                        // The finger has been lifted. The next independent gesture must
+                        // begin at the planner's fresh hammer coordinate, not this stale end.
+                        aiLastX = null
+                        aiLastY = null
+                        releasePointerAfterGesture = false
+                    }
                     val completed = prefs.getInt(SessionState.COMPLETED_GESTURES, 0) + 1
                     prefs.edit()
                         .putInt(SessionState.COMPLETED_GESTURES, completed)

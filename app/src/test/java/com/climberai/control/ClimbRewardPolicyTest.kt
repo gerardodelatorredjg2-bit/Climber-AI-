@@ -13,11 +13,12 @@ class ClimbRewardPolicyTest {
         assertTrue(large.points > small.points)
     }
 
-    @Test fun noProgressLosesPointsAndRepeatedStagnationCostsMore() {
+    @Test fun noProgressDoesNotDrainScoreWhileTheDetectorIsStillLearning() {
         val first = ClimbRewardPolicy.evaluate(false, 0.9f, 0f, 0f, 0)
         val repeated = ClimbRewardPolicy.evaluate(false, 0.9f, 0f, 0f, 4)
-        assertTrue(first.points < 0f)
-        assertTrue(repeated.points < first.points)
+        assertEquals(0f, first.points, 0f)
+        assertEquals(0f, repeated.points, 0f)
+        assertFalse(first.progress)
     }
 
     @Test fun fallHasStrongestPenalty() {

@@ -60,15 +60,15 @@ object ClimbRewardPolicy {
             return ClimbReward(0.35f, false, true, gain, "Recolocación táctica · +0.35")
         }
 
-        val penalty = (0.65f + min(stagnationStreak.coerceAtLeast(0), 5) * 0.25f)
-            .coerceAtMost(1.90f)
-        val movement = abs(screenRise) >= 0.012f
-        val label = if (movement) {
-            "Movimiento sin ganar altura · -${"%.1f".format(penalty)}"
+        // A lack of measured progress is not proof of a fall. The old rule deducted
+        // points on every unsuccessful probe, pushing the score hundreds of points below
+        // zero while the vision/controller was still misaligned.
+        val label = if (abs(screenRise) >= 0.012f) {
+            "Movimiento sin subida confirmada · 0 puntos"
         } else {
-            "Sin avance · -${"%.1f".format(penalty)}"
+            "Sin subida confirmada · 0 puntos; cambiaré de apoyo"
         }
-        return ClimbReward(-penalty, false, false, gain, label)
+        return ClimbReward(0f, false, false, gain, label)
     }
 
     fun levelForScore(score: Float): Int = when {

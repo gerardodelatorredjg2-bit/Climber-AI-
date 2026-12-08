@@ -124,7 +124,27 @@ class ClimbingPlannerTest {
 
         assertEquals(0, planner.stats().successfulMoves)
         assertEquals(1, planner.stats().failedAttempts)
-        assertTrue(planner.stats().totalScore < 0f)
+        assertEquals(0f, planner.stats().totalScore, 0f)
+    }
+
+    @Test fun restoreDropsOnlyLegacyPenaltyDebt() {
+        val planner = ClimbingPlanner()
+        planner.restoreTotalScore(-345.8f)
+        assertEquals(0f, planner.stats().totalScore, 0f)
+        planner.restoreTotalScore(12.5f)
+        assertEquals(12.5f, planner.stats().totalScore, 0f)
+    }
+
+    @Test fun supportInsidePlayerBubbleIsIgnoredAndHammerReachIsPrioritized() {
+        val planner = ClimbingPlanner()
+        val nearBody = TerrainSupport(0.53f, 0.64f, "tree", 0.95f)
+        val nearHammer = TerrainSupport(0.72f, 0.70f, "rock", 0.75f)
+        val scene = observation(listOf(nearBody, nearHammer))
+            .copy(playerX = 0.50f, playerY = 0.62f, hammerX = 0.66f, hammerY = 0.68f)
+        val plan = planner.next(scene, 0L)
+        assertNotNull(plan)
+        assertEquals(nearHammer.x, plan!!.toX, 0.0001f)
+        assertEquals(nearHammer.y, plan.toY, 0.0001f)
     }
 
     @Test fun confirmedLateralRepositionGetsCreditButIsNotAnAscent() {

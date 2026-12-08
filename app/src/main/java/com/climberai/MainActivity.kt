@@ -1,6 +1,8 @@
 package com.climberai
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.app.ProgressDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
@@ -36,6 +38,7 @@ class MainActivity : Activity() {
     private val videoTrainRequestCode = 7305
     private val videoTrainingExecutor = Executors.newSingleThreadExecutor()
     private var videoTrainingRunning = false
+    private var videoProgressDialog: ProgressDialog? = null
     private var videoTrainingStatus: String? = null
     private lateinit var videoTrainingView: TextView
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -164,6 +167,28 @@ class MainActivity : Activity() {
         ).apply { setPadding(0, dp(7), 0, 0); setLineSpacing(dp(3).toFloat(), 1.0f) }, matchWrap())
         page.addView(notice, matchWrap().apply { topMargin = dp(10) })
 
+        addSectionHeader(page, "ANÁLISIS DE VÍDEOS", "Memoria visual de partidas (no puede ver los toques del jugador)")
+        videoTrainingView = label(VideoTrainingEngine.summary(this), 12f, text, false).apply {
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(panel, 0xFF263747.toInt(), 18)
+            setLineSpacing(dp(3).toFloat(), 1.0f)
+        }
+        page.addView(videoTrainingView, matchWrap())
+        addAction(page, "▶", "Analizar vídeo de partida", "Selecciona un vídeo de hasta 3 minutos. Analiza fotogramas y cambios de escena. Mostrará el resultado al terminar; un vídeo sin datos táctiles no enseña por sí solo los gestos exactos.", orange) {
+            if (SessionState.isLearning(this)) {
+                toast("Pausa primero el control del juego para analizar un vídeo.")
+            } else if (videoTrainingRunning) {
+                toast("Ya se está analizando un vídeo.")
+            } else {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "video/*"
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivityForResult(intent, videoTrainRequestCode)
+            }
+        }
+
         addSectionHeader(page, "VISIÓN DEL JUEGO", "Estimaciones en directo mientras está aprendiendo")
         visionView = label("Aún no hay análisis de escena.", 13f, text, false).apply {
             setPadding(dp(16), dp(15), dp(16), dp(15))
@@ -179,28 +204,6 @@ class MainActivity : Activity() {
             setLineSpacing(dp(4).toFloat(), 1.05f)
         }
         page.addView(statsView, matchWrap())
-
-        addSectionHeader(page, "ENTRENAMIENTO CON VÍDEOS", "Enséñale patrones visuales del mismo juego")
-        videoTrainingView = label(VideoTrainingEngine.summary(this), 12f, text, false).apply {
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = rounded(panel, 0xFF263747.toInt(), 18)
-            setLineSpacing(dp(3).toFloat(), 1.0f)
-        }
-        page.addView(videoTrainingView, matchWrap())
-        addAction(page, "▶", "Analizar vídeo de entrenamiento", "Selecciona un vídeo de Getting Over It de hasta 3 minutos. Extrae fotogramas, contornos en gris y movimientos de la escena; no guarda el vídeo.", orange) {
-            if (SessionState.isLearning(this)) {
-                toast("Pausa primero el control del juego para entrenar con un vídeo.")
-            } else if (videoTrainingRunning) {
-                toast("Ya se está analizando un vídeo.")
-            } else {
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "video/*"
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                startActivityForResult(intent, videoTrainRequestCode)
-            }
-        }
 
         addAction(page, "↗", "Exportar progreso y preferencias", "Guarda la puntuación, nivel, apoyos aprendidos y la memoria heredada.", blue) {
             if (SessionState.isLearning(this)) toast("Pausa el aprendizaje desde la notificación antes de exportar.")
@@ -424,29 +427,54 @@ class MainActivity : Activity() {
     }
 
     private fun startVideoTraining(uri: Uri) {
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Exception) {
+            // Some document providers grant a temporary read permission only.
+        }
         videoTrainingRunning = true
         videoTrainingStatus = "Preparando el vídeo…"
         if (::videoTrainingView.isInitialized) videoTrainingView.text = videoTrainingStatus
+        videoProgressDialog = ProgressDialog.show(
+            this,
+            "Analizando partida",
+            "Abriendo el vídeo…",
+            true,
+            false
+        )
         videoTrainingExecutor.execute {
             try {
                 val report = VideoTrainingEngine.train(applicationContext, uri) { progress ->
                     mainHandler.post {
                         videoTrainingStatus = "Analizando vídeo… $progress%\nExtrayendo formas, contornos y desplazamientos de escena."
+                        videoProgressDialog?.setMessage(videoTrainingStatus)
                         if (::videoTrainingView.isInitialized) videoTrainingView.text = videoTrainingStatus
                     }
                 }
                 mainHandler.post {
                     videoTrainingRunning = false
+                    videoProgressDialog?.dismiss()
+                    videoProgressDialog = null
                     videoTrainingStatus = report.summary
                     refreshStatus()
-                    toast("Entrenamiento del vídeo terminado: ${report.framesAnalyzed} fotogramas analizados.")
+                    AlertDialog.Builder(this)
+                        .setTitle("Análisis de vídeo terminado")
+                        .setMessage(report.summary + "\n\nNota: esto guarda referencias visuales y movimiento de cámara; no extrae los toques exactos del jugador.")
+                        .setPositiveButton("Aceptar", null)
+                        .show()
                 }
             } catch (error: Exception) {
                 mainHandler.post {
                     videoTrainingRunning = false
+                    videoProgressDialog?.dismiss()
+                    videoProgressDialog = null
                     videoTrainingStatus = "No se pudo analizar el vídeo: ${error.message}"
                     refreshStatus()
-                    toast("Error al entrenar con el vídeo: ${error.message}")
+                    AlertDialog.Builder(this)
+                        .setTitle("No se pudo analizar el vídeo")
+                        .setMessage(error.message ?: "El formato o acceso al vídeo no es compatible.")
+                        .setPositiveButton("Aceptar", null)
+                        .show()
                 }
             }
         }
