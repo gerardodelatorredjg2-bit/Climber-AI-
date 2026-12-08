@@ -223,6 +223,62 @@ class ClimbingPlannerTest {
         assertEquals("OBSERVAR AVANCE", planner.phase())
     }
 
+    @Test fun randomExplorationRunsTwentySecondsAndThenReleasesTouch() {
+        val planner = ClimbingPlanner()
+        val scene = observation(listOf(TerrainSupport(0.52f, 0.76f, "rock", 0.9f)))
+        assertTrue(planner.startRandomExploration(scene, 1_000L))
+
+        val first = planner.next(scene, 1_000L)!!
+        assertTrue(first.keepTouch)
+        assertEquals("EXPLORACIÓN ALEATORIA", planner.phase())
+        assertTrue(first.toX in 0.05f..0.95f)
+        assertTrue(first.toY in 0.16f..0.92f)
+
+        val second = planner.next(scene, 1_250L)!!
+        assertTrue(second.keepTouch)
+        assertTrue(
+            kotlin.math.abs(first.toX - second.toX) > 0.0001f ||
+                kotlin.math.abs(first.toY - second.toY) > 0.0001f
+        )
+
+        val release = planner.next(scene, 21_000L)!!
+        assertEquals("SOLTAR EXPLORACIÓN", release.phase)
+        assertTrue(!release.keepTouch)
+        assertEquals("BUSCAR APOYO", planner.phase())
+    }
+
+    @Test fun randomExplorationScoresOnlyConfirmedObservedGain() {
+        val planner = ClimbingPlanner()
+        val scene = observation(emptyList(), relativeHeight = 0.08f)
+        assertTrue(planner.startRandomExploration(scene, 0L))
+        planner.next(scene, 0L)
+        planner.next(scene.copy(relativeHeight = 0.13f), 250L)
+        planner.next(scene.copy(relativeHeight = 0.13f), 500L)
+        planner.next(scene.copy(relativeHeight = 0.13f), 20_000L)
+
+        assertTrue(planner.stats().totalScore > 0f)
+        assertEquals(1, planner.stats().successfulMoves)
+    }
+
+    @Test fun randomExplorationWithoutGainDoesNotDeductPoints() {
+        val planner = ClimbingPlanner()
+        val scene = observation(emptyList(), relativeHeight = 0.08f)
+        assertTrue(planner.startRandomExploration(scene, 0L))
+        planner.next(scene, 0L)
+        planner.next(scene, 5_000L)
+        planner.next(scene, 20_000L)
+
+        assertEquals(0f, planner.stats().totalScore, 0f)
+        assertTrue(planner.stats().lastScoreLabel.contains("no se confirmó subida"))
+    }
+
+    @Test fun randomExplorationRequiresReliablePlayerAndHammer() {
+        val planner = ClimbingPlanner()
+        val scene = observation(emptyList()).copy(hammerDetected = false)
+        assertTrue(!planner.startRandomExploration(scene, 0L))
+        assertEquals("BUSCAR APOYO", planner.phase())
+    }
+
     @Test fun fallCountsAsFailedAttemptAndPlannerKeepsSearching() {
         val planner = ClimbingPlanner()
         val support = TerrainSupport(0.62f, 0.70f, "rock", 0.8f)

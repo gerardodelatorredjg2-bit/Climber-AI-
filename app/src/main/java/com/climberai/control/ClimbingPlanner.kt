@@ -5,6 +5,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
+import kotlin.random.Random
 
 data class TerrainSupport(
     val x: Float,
@@ -56,12 +57,14 @@ data class ClimbingStats(
  * releases, then scores only the measured result. Repeated failed anchors are cooled down.
  */
 class ClimbingPlanner {
-    private enum class Phase { SEEK_SUPPORT, PRESS, PULL, RELEASE, OBSERVE, STAGNANT_SWIRL }
+    private enum class Phase { SEEK_SUPPORT, PRESS, PULL, RELEASE, OBSERVE, STAGNANT_SWIRL, RANDOM_EXPLORATION }
 
     companion object {
         const val STALL_TRIGGER_MS = 6_000L
         const val SWIRL_MAX_DURATION_MS = 10_000L
         const val SWIRL_STEP_DURATION_MS = 130L
+        const val RANDOM_EXPLORATION_DURATION_MS = 20_000L
+        const val RANDOM_EXPLORATION_STEP_MS = 145L
     }
 
     private var phase = Phase.SEEK_SUPPORT
@@ -110,6 +113,30 @@ class ClimbingPlanner {
     private var swirlLastY = 0f
     private var swirlProgressFrames = 0
     private var swirlCooldownUntil = 0L
+    private var explorationStartedAt = 0L
+    private var explorationEndsAt = 0L
+    private var explorationStep = 0
+    private var explorationNextDirectionChange = 6
+    private var explorationCenterX = 0f
+    private var explorationCenterY = 0f
+    private var explorationBaseHeight = 0f
+    private var explorationBasePlayerX = 0f
+    private var explorationBasePlayerY = 0f
+    private var explorationCursorX = 0f
+    private var explorationCursorY = 0f
+    private var explorationAngle = 0.0
+    private var explorationDirection = 1.0
+    private var explorationRadius = 0.10f
+    private var explorationMissingFrames = 0
+    private var explorationCandidateGain = 0f
+    private var explorationCandidateScreenRise = 0f
+    private var explorationCandidateHorizontal = 0f
+    private var explorationCandidateFrames = 0
+    private var explorationConfirmedGain = 0f
+    private var explorationConfirmedScreenRise = 0f
+    private var explorationConfirmedHorizontal = 0f
+    private var explorationLastSupportKind: String? = null
+    private var explorationHadFall = false
 
     @Synchronized
     fun reset() {
@@ -146,6 +173,19 @@ class ClimbingPlanner {
         swirlStep = 0
         swirlProgressFrames = 0
         swirlCooldownUntil = 0L
+        explorationStartedAt = 0L
+        explorationEndsAt = 0L
+        explorationStep = 0
+        explorationMissingFrames = 0
+        explorationCandidateGain = 0f
+        explorationCandidateScreenRise = 0f
+        explorationCandidateHorizontal = 0f
+        explorationCandidateFrames = 0
+        explorationConfirmedGain = 0f
+        explorationConfirmedScreenRise = 0f
+        explorationConfirmedHorizontal = 0f
+        explorationLastSupportKind = null
+        explorationHadFall = false
         // totalScore intentionally survives resets within the same app process.
     }
 
@@ -186,6 +226,46 @@ class ClimbingPlanner {
         }
     }
 
+    /** Starts a bounded, opt-in 20-second random circular exploration session. */
+    @Synchronized
+    fun startRandomExploration(observation: ClimbObservation, now: Long): Boolean {
+        if (!observation.playerDetected || observation.playerConfidence < 0.30f ||
+            !observation.hammerDetected
+        ) return false
+
+        anchor = null
+        phase = Phase.RANDOM_EXPLORATION
+        explorationStartedAt = now
+        explorationEndsAt = now + RANDOM_EXPLORATION_DURATION_MS
+        explorationStep = 0
+        explorationNextDirectionChange = Random.nextInt(5, 9)
+        explorationCenterX = observation.playerX.coerceIn(0.08f, 0.92f)
+        explorationCenterY = observation.playerY.coerceIn(0.22f, 0.88f)
+        explorationBaseHeight = observation.relativeHeight
+        explorationBasePlayerX = observation.playerX
+        explorationBasePlayerY = observation.playerY
+        explorationCursorX = observation.hammerX.coerceIn(0.04f, 0.96f)
+        explorationCursorY = observation.hammerY.coerceIn(0.16f, 0.92f)
+        val dx = (observation.hammerX - observation.playerX) * 1.45f
+        val dy = observation.hammerY - observation.playerY
+        explorationAngle = atan2(dy.toDouble(), dx.toDouble())
+        explorationDirection = if (Random.nextBoolean()) 1.0 else -1.0
+        explorationRadius = 0.075f + Random.nextFloat() * 0.075f
+        explorationMissingFrames = 0
+        explorationCandidateGain = 0f
+        explorationCandidateScreenRise = 0f
+        explorationCandidateHorizontal = 0f
+        explorationCandidateFrames = 0
+        explorationConfirmedGain = 0f
+        explorationConfirmedScreenRise = 0f
+        explorationConfirmedHorizontal = 0f
+        explorationLastSupportKind = null
+        explorationHadFall = false
+        markProgressBaseline(observation, now)
+        lastStatus = "Exploración aleatoria iniciada · 20 segundos de giros y búsqueda de apoyos."
+        return true
+    }
+
     @Synchronized
     fun exportSupportBias(): String = supportKindBias.entries
         .sortedBy { it.key }
@@ -193,6 +273,7 @@ class ClimbingPlanner {
 
     @Synchronized
     fun next(observation: ClimbObservation, now: Long): PlannedTouch? {
+        if (phase == Phase.RANDOM_EXPLORATION) return nextRandomExploration(observation, now)
         if (observation.fallDetected) {
             if (phase != Phase.SEEK_SUPPORT) {
                 applyOutcome(
@@ -472,6 +553,162 @@ class ClimbingPlanner {
         }
     }
 
+    private fun nextRandomExploration(observation: ClimbObservation, now: Long): PlannedTouch? {
+        if (observation.fallDetected) {
+            explorationHadFall = true
+            applyOutcome(
+                ClimbRewardPolicy.evaluate(
+                    fallDetected = true,
+                    playerConfidence = observation.playerConfidence,
+                    relativeHeightGain = 0f,
+                    screenRise = 0f,
+                    stagnationStreak = failedAttempts
+                )
+            )
+            failedAttempts++
+            return finishRandomExploration("Caída detectada durante la exploración", now)
+        }
+
+        if (!observation.playerDetected || !observation.hammerDetected ||
+            observation.playerConfidence < 0.30f
+        ) {
+            explorationMissingFrames++
+            if (explorationMissingFrames >= 2) {
+                return finishRandomExploration("Detenida: se perdió la detección fiable", now)
+            }
+        } else {
+            explorationMissingFrames = 0
+            val heightGain = (observation.relativeHeight - explorationBaseHeight).coerceAtLeast(0f)
+            val screenRise = (explorationBasePlayerY - observation.playerY).coerceAtLeast(0f)
+            val measuredGain = max(heightGain, screenRise * 0.35f)
+            val horizontal = observation.playerX - explorationBasePlayerX
+            if (measuredGain >= 0.010f) {
+                if (explorationCandidateFrames == 0 || measuredGain < explorationCandidateGain * 0.72f) {
+                    explorationCandidateFrames = 1
+                    explorationCandidateGain = measuredGain
+                    explorationCandidateScreenRise = screenRise
+                    explorationCandidateHorizontal = horizontal
+                } else {
+                    explorationCandidateFrames++
+                    if (measuredGain > explorationCandidateGain) {
+                        explorationCandidateGain = measuredGain
+                        explorationCandidateScreenRise = screenRise
+                        explorationCandidateHorizontal = horizontal
+                    }
+                }
+                if (explorationCandidateFrames >= 2 && explorationCandidateGain > explorationConfirmedGain) {
+                    explorationConfirmedGain = explorationCandidateGain
+                    explorationConfirmedScreenRise = explorationCandidateScreenRise
+                    explorationConfirmedHorizontal = explorationCandidateHorizontal
+                }
+            } else {
+                explorationCandidateFrames = 0
+            }
+            if (observation.relativeHeight > bestRelativeHeight) bestRelativeHeight = observation.relativeHeight
+            markProgressBaseline(observation, now)
+        }
+
+        if (now >= explorationEndsAt) {
+            return finishRandomExploration("Tiempo completado: 20 segundos", now)
+        }
+        if (!observation.playerDetected || !observation.hammerDetected) {
+            lastStatus = "Exploración aleatoria · esperando una detección fiable antes del siguiente giro."
+            return null
+        }
+
+        explorationStep++
+        if (explorationStep >= explorationNextDirectionChange) {
+            explorationDirection = if (Random.nextBoolean()) -explorationDirection else {
+                if (Random.nextBoolean()) 1.0 else -1.0
+            }
+            explorationRadius = 0.065f + Random.nextFloat() * 0.11f
+            explorationNextDirectionChange = explorationStep + Random.nextInt(5, 9)
+        }
+        explorationAngle += explorationDirection * (0.48 + Random.nextDouble() * 0.78)
+
+        // Every fourth stroke, target a visible support below the player when one exists.
+        val lowerSupports = if (explorationStep % 4 == 0) {
+            observation.supports.filter { support ->
+                val playerGap = hypot((support.x - observation.playerX) * 1.45f, support.y - observation.playerY)
+                val hammerGap = hypot((support.x - observation.hammerX) * 1.45f, support.y - observation.hammerY)
+                support.confidence >= 0.48f &&
+                    support.y > observation.playerY + 0.012f &&
+                    playerGap in 0.075f..0.34f &&
+                    hammerGap <= 0.34f
+            }.sortedByDescending { it.confidence }.take(5)
+        } else emptyList()
+
+        val supportTarget = lowerSupports.randomOrNull()
+        val targetX: Float
+        val targetY: Float
+        if (supportTarget != null) {
+            targetX = supportTarget.x
+            targetY = supportTarget.y
+            explorationLastSupportKind = supportTarget.kind
+            lastStatus = "Exploración · giro y contacto con apoyo inferior ${supportTarget.kind}."
+        } else {
+            val radius = (explorationRadius * (0.82f + Random.nextFloat() * 0.36f)).coerceIn(0.06f, 0.19f)
+            targetX = (explorationCenterX + cos(explorationAngle).toFloat() * radius / 1.45f)
+                .coerceIn(0.05f, 0.95f)
+            targetY = (explorationCenterY + sin(explorationAngle).toFloat() * radius)
+                .coerceIn(0.16f, 0.92f)
+            lastStatus = "Exploración aleatoria · giro ${if (explorationDirection > 0) "horario" else "antihorario"} · barrido ${explorationStep}."
+        }
+
+        val fromX = explorationCursorX
+        val fromY = explorationCursorY
+        explorationCursorX = targetX
+        explorationCursorY = targetY
+        val remaining = ((explorationEndsAt - now).coerceAtLeast(0L) / 1_000f)
+        lastStatus += " · quedan ${"%.1f".format(remaining)} s · midiendo si gana altura."
+        return PlannedTouch(
+            fromX, fromY, targetX, targetY,
+            durationMs = RANDOM_EXPLORATION_STEP_MS + Random.nextLong(-20L, 26L),
+            keepTouch = true,
+            phase = "EXPLORACIÓN ALEATORIA · 20 S",
+            reason = lastStatus
+        )
+    }
+
+    private fun finishRandomExploration(reason: String, now: Long): PlannedTouch {
+        if (!explorationHadFall) {
+            val reward = ClimbRewardPolicy.evaluate(
+                fallDetected = false,
+                playerConfidence = 0.85f,
+                relativeHeightGain = explorationConfirmedGain,
+                screenRise = explorationConfirmedScreenRise,
+                stagnationStreak = failedAttempts,
+                horizontalShift = explorationConfirmedHorizontal
+            )
+            applyOutcome(reward)
+            if (reward.progress) {
+                successfulMoves++
+                failedAttempts = 0
+                explorationLastSupportKind?.let { kind ->
+                    supportKindBias[kind] = ((supportKindBias[kind] ?: 0f) + 0.12f).coerceIn(-0.5f, 0.5f)
+                }
+                lastStatus = "$reason · avance observado y guardado: ${reward.label}."
+            } else {
+                lastStatus = "$reason · no se confirmó subida; no se descuentan puntos. Cambiaré la maniobra."
+            }
+        } else {
+            lastStatus = "$reason · ${lastScoreLabel}."
+        }
+        phase = Phase.SEEK_SUPPORT
+        anchor = null
+        explorationEndsAt = 0L
+        explorationStartedAt = 0L
+        swirlCooldownUntil = now + 1_500L
+        return PlannedTouch(
+            explorationCursorX, explorationCursorY,
+            explorationCursorX, explorationCursorY,
+            durationMs = 70L,
+            keepTouch = false,
+            phase = "SOLTAR EXPLORACIÓN",
+            reason = lastStatus
+        )
+    }
+
     private fun beginStagnantSwirl(observation: ClimbObservation, now: Long): PlannedTouch {
         anchor = null
         swirlStartedAt = now
@@ -567,7 +804,9 @@ class ClimbingPlanner {
     fun onGestureRejected(reason: String) {
         anchor = null
         phase = Phase.SEEK_SUPPORT
-        lastStatus = "Gesto no enviado: $reason. No se puntúa como fallo del juego; buscaré otro apoyo."
+        explorationEndsAt = 0L
+        explorationStartedAt = 0L
+        lastStatus = "Gesto no enviado: $reason. La exploración se detuvo sin penalizar el juego."
         // Android rejecting/cancelling an injected gesture is an input-system failure,
         // not evidence that the chosen game strategy failed. Do not punish or flip policy.
     }
@@ -583,6 +822,7 @@ class ClimbingPlanner {
         Phase.RELEASE -> "EMPUJAR / TIRAR"
         Phase.OBSERVE -> "OBSERVAR AVANCE"
         Phase.STAGNANT_SWIRL -> "REMOLINO EN ESPIRAL"
+        Phase.RANDOM_EXPLORATION -> "EXPLORACIÓN ALEATORIA"
     }
 
     @Synchronized

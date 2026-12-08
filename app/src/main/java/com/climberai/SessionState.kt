@@ -47,6 +47,7 @@ object SessionState {
     const val LAST_GESTURE_RESULT = "last_gesture_result"
     const val LAST_GESTURE_AT = "last_gesture_at"
     const val FRAME_COUNT = "frame_count"
+    const val RANDOM_EXPLORATION_REQUESTED = "random_exploration_requested"
 
     fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

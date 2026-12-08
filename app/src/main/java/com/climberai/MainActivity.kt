@@ -155,6 +155,35 @@ class MainActivity : Activity() {
             if (launch != null) startActivity(launch) else toast("No encuentro Getting Over It instalado con el paquete esperado.")
         }
 
+        addAction(page, "↻", "Exploración aleatoria · 20 segundos", "La IA hace giros circulares cortos, prueba apoyos visibles por debajo del caldero y analiza si consigue subir. Se detiene sola al terminar.", orange) {
+            val prefs = SessionState.prefs(this)
+            val target = SessionState.target(this)
+            if (!SessionState.isCaptureActive(this) || !SessionState.isLocked(this) ||
+                target != ClimberAccessibilityService.EXPECTED_GAME_PACKAGE
+            ) {
+                toast("Primero activa la captura, detecta Getting Over It y confirma el juego.")
+            } else if (prefs.getBoolean(SessionState.RANDOM_EXPLORATION_REQUESTED, false)) {
+                toast("La exploración ya está solicitada.")
+            } else {
+                prefs.edit()
+                    .putBoolean(SessionState.RANDOM_EXPLORATION_REQUESTED, true)
+                    .putString(
+                        SessionState.CLIMB_STATUS,
+                        if (SessionState.isLearning(this))
+                            "Exploración aleatoria solicitada · comenzará al confirmar la detección del martillo."
+                        else
+                            "Exploración preparada · inicia la IA desde la notificación para empezar."
+                    )
+                    .apply()
+                toast(
+                    if (SessionState.isLearning(this))
+                        "Exploración aleatoria preparada: durará 20 segundos."
+                    else
+                        "Exploración preparada. Pulsa «Iniciar IA» en la notificación."
+                )
+            }
+        }
+
         val notice = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -238,6 +267,7 @@ class MainActivity : Activity() {
                 .putInt(SessionState.COUNTDOWN_REMAINING, 0)
                 .putString(SessionState.PENDING_PACKAGE, null)
                 .putString(SessionState.TARGET_PACKAGE, null)
+                .putBoolean(SessionState.RANDOM_EXPLORATION_REQUESTED, false)
                 .putString(SessionState.STATUS, "Detenido por el usuario")
                 .apply()
             ClimberCaptureService.requestStop(this, "Detenido por el usuario")

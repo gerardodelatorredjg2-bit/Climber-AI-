@@ -407,6 +407,16 @@ class ClimberCaptureService : Service() {
             verticalDelta = analysis.verticalDelta,
             fallDetected = analysis.fallDetected
         )
+        if (prefs.getBoolean(SessionState.RANDOM_EXPLORATION_REQUESTED, false) &&
+            analysis.playerDetected && analysis.hammerDetected &&
+            climbingPlanner.startRandomExploration(observation, now)
+        ) {
+            prefs.edit()
+                .putBoolean(SessionState.RANDOM_EXPLORATION_REQUESTED, false)
+                .putString(SessionState.CLIMB_PHASE, climbingPlanner.phase())
+                .putString(SessionState.CLIMB_STATUS, climbingPlanner.status())
+                .apply()
+        }
         val plan = climbingPlanner.next(observation, now)
         if (plan != null) {
             val accepted = ClimberAccessibilityService.performPlannedTouch(plan)
@@ -556,6 +566,9 @@ class ClimberCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        SessionState.prefs(this).edit()
+            .putBoolean(SessionState.RANDOM_EXPLORATION_REQUESTED, false)
+            .apply()
         countdownRunnable?.let { mainHandler.removeCallbacks(it) }
         countdownRunnable = null
         stopProjection()
